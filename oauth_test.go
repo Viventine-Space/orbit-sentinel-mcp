@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,28 +20,86 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const rsFixtures = "/private/tmp/claude-501/-Users-avc-projects-viventine/8957a054-9d3c-4ad2-bfdf-98ecf7305180/scratchpad/rs-fixtures"
+// The resource-server fixtures are generated once per test run (S7): an ES256
+// key, its public JWKS, and access tokens signed with it in the shapes gate G2
+// covers. They used to be read from a scratchpad folder that existed on one
+// machine only, so these tests skipped everywhere else, CI included.
+type rsFixtureSet struct {
+	jwks   *jose.JSONWebKeySet
+	tokens map[string]string
+}
+
+var (
+	rsFixturesOnce sync.Once
+	rsFixtures     rsFixtureSet
+	rsFixturesErr  error
+)
+
+func testFixtures(t *testing.T) *rsFixtureSet {
+	t.Helper()
+	rsFixturesOnce.Do(func() { rsFixtures, rsFixturesErr = newRSFixtures() })
+	if rsFixturesErr != nil {
+		t.Fatalf("RS fixtures: %v", rsFixturesErr)
+	}
+	return &rsFixtures
+}
+
+func newRSFixtures() (rsFixtureSet, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return rsFixtureSet{}, err
+	}
+	jwk := jose.JSONWebKey{Key: key, KeyID: "test-es256", Algorithm: string(jose.ES256), Use: "sig"}
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: jwk}, (&jose.SignerOptions{}).WithType("at+jwt"))
+	if err != nil {
+		return rsFixtureSet{}, err
+	}
+	now := time.Now()
+	sign := func(aud any, exp time.Time) (string, error) {
+		payload, err := json.Marshal(map[string]any{
+			"iss": oauthIssuer, "sub": "test-user", "client_id": "test-client", "aud": aud,
+			"iat": now.Unix(), "exp": exp.Unix(),
+		})
+		if err != nil {
+			return "", err
+		}
+		obj, err := signer.Sign(payload)
+		if err != nil {
+			return "", err
+		}
+		return obj.CompactSerialize()
+	}
+	set := rsFixtureSet{jwks: &jose.JSONWebKeySet{Keys: []jose.JSONWebKey{jwk.Public()}}, tokens: map[string]string{}}
+	for name, c := range map[string]struct {
+		aud any
+		exp time.Time
+	}{
+		"valid_scalar_aud.jwt": {oauthResource, now.Add(time.Hour)},
+		"valid_array_aud.jwt":  {[]string{"https://other.example/api", oauthResource}, now.Add(time.Hour)},
+		"wrong_aud.jwt":        {"https://other.example/api", now.Add(time.Hour)},
+		"expired.jwt":          {oauthResource, now.Add(-time.Hour)},
+	} {
+		tok, err := sign(c.aud, c.exp)
+		if err != nil {
+			return rsFixtureSet{}, err
+		}
+		set.tokens[name] = tok
+	}
+	return set, nil
+}
 
 func loadFixtureJWKS(t *testing.T) *jose.JSONWebKeySet {
 	t.Helper()
-	b, err := os.ReadFile(rsFixtures + "/jwks.json")
-	if err != nil {
-		t.Skipf("RS fixtures unavailable: %v", err)
-	}
-	var jwks jose.JSONWebKeySet
-	if err := json.Unmarshal(b, &jwks); err != nil {
-		t.Fatal(err)
-	}
-	return &jwks
+	return testFixtures(t).jwks
 }
 
 func readFixture(t *testing.T, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(rsFixtures + "/" + name)
-	if err != nil {
-		t.Fatal(err)
+	tok, ok := testFixtures(t).tokens[name]
+	if !ok {
+		t.Fatalf("no RS fixture %q", name)
 	}
-	return strings.TrimSpace(string(b))
+	return tok
 }
 
 // gateG2Cases drives every gate-G2 shape against a verifier: the string-or-array
