@@ -9,7 +9,7 @@
   },
   {
     "name": "get_filing_detail",
-    "desc": "Get full details of a specific regulatory filing, by UUID or agency file number: dates, parties, documents, related filings, and for FCC earth-station filings the spectrum and sites from the FCC's own record (through June 2025). Summaries are labelled as written by software and not checked against the source."
+    "desc": "Get full details of a specific regulatory filing, by UUID or agency file number: dates, parties, documents, related filings, and for FCC earth-station filings the spectrum and sites from the FCC's own record (the ICFS Schedule B, every year, each value with where it was read; the IBFS import to June 2025 only where ICFS has none) and the licence and grant documents with their frequencies and conditions. Summaries are labelled as written by software and not checked against the source."
   },
   {
     "name": "search_semantic",
@@ -49,7 +49,7 @@
   },
   {
     "name": "search_spectrum",
-    "desc": "Find which FCC filings use a frequency band, from the FCC's own record (IBFS, through 2025-06-17). Given a range in MHz, returns the frequency ranges in FCC filings that overlap it, one row per filing and range, joined to the applicant — e.g. 'which earth stations receive 11700-12200 MHz?'. Filter by direction (uplink or downlink), FCC polarization code, or holder name. Filings after June 2025 are not covered yet."
+    "desc": "Find which FCC filings use a frequency band, from the FCC's own record (the ICFS Schedule B, every year, each row with where it was read; the IBFS import to 2025-06-17 only for filings ICFS has none for). Given a range in MHz, returns the frequency ranges in FCC filings that overlap it, one row per filing and range, joined to the applicant — e.g. 'which earth stations receive 11700-12200 MHz?'. Filter by direction (uplink or downlink), polarization (the ICFS word, e.g. Horizontal and Vertical, or the IBFS code, e.g. Z), or holder name."
   },
   {
     "name": "search_sec_filings",
@@ -69,7 +69,7 @@
   },
   {
     "name": "search_ground_stations",
-    "desc": "Search ground / earth stations by name, frequency band, operator, entity, U.S. state, or geographic proximity (near='lat,lon' within radius_km, ordered by great-circle distance). Defaults to the FCC IBFS earth-station archive (one row per call sign, through 2025-06-17); source=acma|ised|ofcom reads a national register. Each result is labeled with its source. group_by=state|operator returns call-sign counts per bucket (other sources: group_by=operator, station counts). Use for 'earth stations within 200km of 38.9,-77.0', 'how many V-band earth stations per state', or an operator's gateway footprint."
+    "desc": "Search ground / earth stations by name, frequency band, operator, entity, U.S. state, or geographic proximity (near='lat,lon' within radius_km, ordered by great-circle distance). Defaults to the FCC earth stations: call signs from the ICFS records and Schedule B sites, every year, one row per call sign with where its site was read (the IBFS import, to 2025-06-17, only for a call sign ICFS has no site for); source=acma|ised|ofcom reads a national register. Each result is labeled with its source. group_by=state|operator returns call-sign counts per bucket (other sources: group_by=operator, station counts). Use for 'earth stations within 200km of 38.9,-77.0', 'how many V-band earth stations per state', or an operator's gateway footprint."
   },
   {
     "name": "search_federal_awards",

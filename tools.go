@@ -251,13 +251,48 @@ type entitySummary struct {
 	Country       *string `json:"country"`
 }
 
+// sourcePassage is where the API read a value (Orbit Sentinel B18): the source
+// object, the place in it, which parser read it, and our download link when
+// the source is a stored document.
+type sourcePassage struct {
+	SourceObjectID string  `json:"source_object_id"`
+	SourceSystem   string  `json:"source_system"`
+	Locator        string  `json:"locator"`
+	Parser         string  `json:"parser"`
+	ParserVersion  string  `json:"parser_version"`
+	FetchedAt      string  `json:"fetched_at"`
+	DocumentURL    *string `json:"document_url"`
+}
+
+// passageCell says where a value was read, for a table cell: the source
+// object, the place in it and the download link, or "-" (the IBFS import has
+// no passage).
+func passageCell(p *sourcePassage) string {
+	if p == nil {
+		return "-"
+	}
+	c := fmt.Sprintf("%s %s @ %s", p.SourceSystem, shortID(p.SourceObjectID), p.Locator)
+	if p.DocumentURL != nil && *p.DocumentURL != "" {
+		c += " (" + *p.DocumentURL + ")"
+	}
+	return mdCell(c)
+}
+
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
 type spectrumItem struct {
-	FrequencyLow  *float64 `json:"frequency_low_mhz"`
-	FrequencyHigh *float64 `json:"frequency_high_mhz"`
-	Direction     *string  `json:"direction"`
-	Polarization  *string  `json:"polarization"`
-	Emission      *string  `json:"emission"`
-	Source        *string  `json:"source"`
+	FrequencyLow  *float64       `json:"frequency_low_mhz"`
+	FrequencyHigh *float64       `json:"frequency_high_mhz"`
+	Direction     *string        `json:"direction"`
+	Polarization  *string        `json:"polarization"`
+	Emission      *string        `json:"emission"`
+	Source        *string        `json:"source"`
+	SourcePassage *sourcePassage `json:"source_passage"`
 }
 
 type orbitalItem struct {
@@ -272,11 +307,43 @@ type orbitalItem struct {
 }
 
 type groundStationItem struct {
-	StationName     *string  `json:"station_name"`
-	Latitude        *float64 `json:"latitude"`
-	Longitude       *float64 `json:"longitude"`
-	AntennaDiameter *float64 `json:"antenna_diameter_m"`
-	Source          *string  `json:"source"`
+	StationName     *string        `json:"station_name"`
+	Latitude        *float64       `json:"latitude"`
+	Longitude       *float64       `json:"longitude"`
+	AntennaDiameter *float64       `json:"antenna_diameter_m"`
+	Source          *string        `json:"source"`
+	SourcePassage   *sourcePassage `json:"source_passage"`
+}
+
+// authorizationItem is a licence or grant document published for the filing,
+// as the API reads it (B9, B16).
+type authorizationItem struct {
+	DocumentKind      string  `json:"document_kind"`
+	FileNumber        *string `json:"file_number"`
+	CallSign          *string `json:"call_sign"`
+	Licensee          *string `json:"licensee"`
+	AuthorizationType *string `json:"authorization_type"`
+	Disposition       *string `json:"disposition"`
+	GrantDate         *string `json:"grant_date"`
+	TermBegin         *string `json:"term_begin"`
+	TermEnd           *string `json:"term_end"`
+	Frequencies       []struct {
+		FreqLowMHz           float64        `json:"frequency_low_mhz"`
+		FreqHighMHz          float64        `json:"frequency_high_mhz"`
+		Direction            *string        `json:"direction"`
+		EmissionBandwidthMHz []float64      `json:"emission_bandwidth_mhz"`
+		SourcePassage        *sourcePassage `json:"source_passage"`
+	} `json:"frequencies"`
+	Sites []struct {
+		SiteID    *string  `json:"site_id"`
+		Latitude  *float64 `json:"latitude"`
+		Longitude *float64 `json:"longitude"`
+	} `json:"sites"`
+	Conditions []struct {
+		Number int    `json:"number"`
+		Text   string `json:"text"`
+	} `json:"conditions"`
+	SourcePassage *sourcePassage `json:"source_passage"`
 }
 
 type signalItem struct {
@@ -335,6 +402,7 @@ type filingDetail struct {
 	SpectrumData     []spectrumItem      `json:"spectrum_data"`
 	OrbitalParams    []orbitalItem       `json:"orbital_parameters"`
 	GroundStations   []groundStationItem `json:"ground_stations"`
+	Authorizations   []authorizationItem `json:"authorizations"`
 	Signals          []signalItem        `json:"signals"`
 }
 
@@ -715,7 +783,7 @@ func registerTools(s *mcp.Server, client *APIClient) {
 
 	wrapAddTool(s, &mcp.Tool{
 		Name:        "get_filing_detail",
-		Description: "Get full details of a specific regulatory filing, by UUID or agency file number: dates, parties, documents, related filings, and for FCC earth-station filings the spectrum and sites from the FCC's own record (through June 2025). Summaries are labelled as written by software and not checked against the source.",
+		Description: "Get full details of a specific regulatory filing, by UUID or agency file number: dates, parties, documents, related filings, and for FCC earth-station filings the spectrum and sites from the FCC's own record (the ICFS Schedule B, every year, each value with where it was read; the IBFS import to June 2025 only where ICFS has none) and the licence and grant documents with their frequencies and conditions. Summaries are labelled as written by software and not checked against the source.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, input getFilingInput) (*mcp.CallToolResult, any, error) {
 		data, err := client.GetFiling(ctx, input.ID)
 		if err != nil {
@@ -908,7 +976,7 @@ func registerTools(s *mcp.Server, client *APIClient) {
 
 	wrapAddTool(s, &mcp.Tool{
 		Name:        "search_spectrum",
-		Description: "Find which FCC filings use a frequency band, from the FCC's own record (IBFS, through 2025-06-17). Given a range in MHz, returns the frequency ranges in FCC filings that overlap it, one row per filing and range, joined to the applicant — e.g. 'which earth stations receive 11700-12200 MHz?'. Filter by direction (uplink or downlink), FCC polarization code, or holder name. Filings after June 2025 are not covered yet.",
+		Description: "Find which FCC filings use a frequency band, from the FCC's own record (the ICFS Schedule B, every year, each row with where it was read; the IBFS import to 2025-06-17 only for filings ICFS has none for). Given a range in MHz, returns the frequency ranges in FCC filings that overlap it, one row per filing and range, joined to the applicant — e.g. 'which earth stations receive 11700-12200 MHz?'. Filter by direction (uplink or downlink), polarization (the ICFS word, e.g. Horizontal and Vertical, or the IBFS code, e.g. Z), or holder name.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, input searchSpectrumInput) (*mcp.CallToolResult, any, error) {
 		params := map[string]string{
 			"freq_low_mhz": input.FreqLowMHz, "freq_high_mhz": input.FreqHighMHz,
@@ -1017,7 +1085,7 @@ func registerTools(s *mcp.Server, client *APIClient) {
 
 	wrapAddTool(s, &mcp.Tool{
 		Name:        "search_ground_stations",
-		Description: "Search ground / earth stations by name, frequency band, operator, entity, U.S. state, or geographic proximity (near='lat,lon' within radius_km, ordered by great-circle distance). Defaults to the FCC IBFS earth-station archive (one row per call sign, through 2025-06-17); source=acma|ised|ofcom reads a national register. Each result is labeled with its source. group_by=state|operator returns call-sign counts per bucket (other sources: group_by=operator, station counts). Use for 'earth stations within 200km of 38.9,-77.0', 'how many V-band earth stations per state', or an operator's gateway footprint.",
+		Description: "Search ground / earth stations by name, frequency band, operator, entity, U.S. state, or geographic proximity (near='lat,lon' within radius_km, ordered by great-circle distance). Defaults to the FCC earth stations: call signs from the ICFS records and Schedule B sites, every year, one row per call sign with where its site was read (the IBFS import, to 2025-06-17, only for a call sign ICFS has no site for); source=acma|ised|ofcom reads a national register. Each result is labeled with its source. group_by=state|operator returns call-sign counts per bucket (other sources: group_by=operator, station counts). Use for 'earth stations within 200km of 38.9,-77.0', 'how many V-band earth stations per state', or an operator's gateway footprint.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, input searchGroundStationsInput) (*mcp.CallToolResult, any, error) {
 		params := map[string]string{
 			"near": input.Near, "radius_km": input.RadiusKM, "name": input.Name,
@@ -1303,46 +1371,49 @@ var satelliteTable = &rowTable{
 }
 
 var spectrumTable = &rowTable{
-	header: "| Low MHz | High MHz | Direction | Polarization | Emission | Agency | Source ID | Type | Filed | Applicant | Filing ID |\n" +
-		"|---|---|---|---|---|---|---|---|---|---|---|\n",
+	header: "| Low MHz | High MHz | Direction | Polarization | Emission | Agency | Source ID | Type | Filed | Applicant | Filing ID | Source | Read from |\n" +
+		"|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
 	row: func(_ int, raw json.RawMessage) string {
 		var r struct {
-			FreqLowMHz   *float64 `json:"frequency_low_mhz"`
-			FreqHighMHz  *float64 `json:"frequency_high_mhz"`
-			Direction    *string  `json:"direction"`
-			Polarization *string  `json:"polarization"`
-			Emission     *string  `json:"emission"`
-			FilingID     *string  `json:"filing_id"`
-			SourceAgency *string  `json:"source_agency"`
-			SourceID     *string  `json:"source_id"`
-			FilingType   *string  `json:"filing_type"`
-			FiledDate    *string  `json:"filed_date"`
-			Applicant    *string  `json:"applicant"`
+			FreqLowMHz   *float64       `json:"frequency_low_mhz"`
+			FreqHighMHz  *float64       `json:"frequency_high_mhz"`
+			Direction    *string        `json:"direction"`
+			Polarization *string        `json:"polarization"`
+			Emission     *string        `json:"emission"`
+			FilingID     *string        `json:"filing_id"`
+			SourceAgency *string        `json:"source_agency"`
+			SourceID     *string        `json:"source_id"`
+			FilingType   *string        `json:"filing_type"`
+			FiledDate    *string        `json:"filed_date"`
+			Applicant    *string        `json:"applicant"`
+			Source       *string        `json:"source"`
+			Passage      *sourcePassage `json:"source_passage"`
 		}
 		_ = json.Unmarshal(raw, &r)
-		return fmt.Sprintf("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |",
+		return fmt.Sprintf("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |",
 			derefFloat(r.FreqLowMHz, -1), derefFloat(r.FreqHighMHz, -1), deref(r.Direction),
 			deref(r.Polarization), deref(r.Emission), deref(r.SourceAgency), deref(r.SourceID),
-			deref(r.FilingType), deref(r.FiledDate), deref(r.Applicant), deref(r.FilingID))
+			deref(r.FilingType), deref(r.FiledDate), deref(r.Applicant), deref(r.FilingID), deref(r.Source), passageCell(r.Passage))
 	},
 }
 
 var groundStationTable = &rowTable{
-	header: "| Source | Station | Operator | Location | Lat | Lon | Distance km | Bands | Antenna m | Entity |\n" +
-		"|---|---|---|---|---|---|---|---|---|---|\n",
+	header: "| Source | Station | Operator | Location | Lat | Lon | Distance km | Bands | Antenna m | Entity | Read from |\n" +
+		"|---|---|---|---|---|---|---|---|---|---|---|\n",
 	row: func(_ int, raw json.RawMessage) string {
 		var r struct {
-			Source           *string  `json:"source"`
-			StationName      *string  `json:"station_name"`
-			Operator         *string  `json:"operator"`
-			EntityID         *string  `json:"entity_id"`
-			City             string   `json:"city"`
-			State            string   `json:"state"`
-			Latitude         *float64 `json:"latitude"`
-			Longitude        *float64 `json:"longitude"`
-			AntennaDiameterM *float64 `json:"antenna_diameter_m"`
-			FrequencyBands   []string `json:"frequency_bands"`
-			DistanceKM       *float64 `json:"distance_km"`
+			Source           *string        `json:"source"`
+			StationName      *string        `json:"station_name"`
+			Operator         *string        `json:"operator"`
+			EntityID         *string        `json:"entity_id"`
+			City             string         `json:"city"`
+			State            string         `json:"state"`
+			Latitude         *float64       `json:"latitude"`
+			Longitude        *float64       `json:"longitude"`
+			AntennaDiameterM *float64       `json:"antenna_diameter_m"`
+			FrequencyBands   []string       `json:"frequency_bands"`
+			DistanceKM       *float64       `json:"distance_km"`
+			Passage          *sourcePassage `json:"source_passage"`
 		}
 		_ = json.Unmarshal(raw, &r)
 		loc := strings.Trim(r.City+", "+r.State, ", ")
@@ -1353,10 +1424,10 @@ var groundStationTable = &rowTable{
 		if bands == "" {
 			bands = "-"
 		}
-		return fmt.Sprintf("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |",
+		return fmt.Sprintf("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |",
 			deref(r.Source), deref(r.StationName), deref(r.Operator), mdCell(loc),
 			derefFloat(r.Latitude, 4), derefFloat(r.Longitude, 4), derefFloat(r.DistanceKM, 1),
-			mdCell(bands), derefFloat(r.AntennaDiameterM, 1), deref(r.EntityID))
+			mdCell(bands), derefFloat(r.AntennaDiameterM, 1), deref(r.EntityID), passageCell(r.Passage))
 	},
 }
 
@@ -1473,12 +1544,12 @@ func formatFiling(data json.RawMessage) string {
 
 	if len(f.SpectrumData) > 0 {
 		b.WriteString("\n## Spectrum Data\n")
-		b.WriteString("| Low (MHz) | High (MHz) | Direction | Polarization | Emission | Source |\n")
-		b.WriteString("|-----------|------------|-----------|--------------|----------|--------|\n")
+		b.WriteString("| Low (MHz) | High (MHz) | Direction | Polarization | Emission | Source | Read from |\n")
+		b.WriteString("|-----------|------------|-----------|--------------|----------|--------|-----------|\n")
 		for _, s := range f.SpectrumData {
-			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n",
-				derefFloat(s.FrequencyLow, 1), derefFloat(s.FrequencyHigh, 1),
-				deref(s.Direction), deref(s.Polarization), deref(s.Emission), deref(s.Source))
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n",
+				derefFloat(s.FrequencyLow, -1), derefFloat(s.FrequencyHigh, -1),
+				deref(s.Direction), mdCell(deref(s.Polarization)), mdCell(deref(s.Emission)), deref(s.Source), passageCell(s.SourcePassage))
 		}
 	}
 
@@ -1496,17 +1567,18 @@ func formatFiling(data json.RawMessage) string {
 
 	if len(f.GroundStations) > 0 {
 		b.WriteString("\n## Ground Stations\n")
-		b.WriteString("| Name | Latitude | Longitude | Largest antenna (m) | Source |\n")
-		b.WriteString("|------|----------|-----------|---------------------|--------|\n")
+		b.WriteString("| Name | Latitude | Longitude | Largest antenna (m) | Source | Read from |\n")
+		b.WriteString("|------|----------|-----------|---------------------|--------|-----------|\n")
 		for _, g := range f.GroundStations {
-			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n",
-				deref(g.StationName), derefFloat(g.Latitude, 4), derefFloat(g.Longitude, 4),
-				derefFloat(g.AntennaDiameter, 1), deref(g.Source))
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n",
+				mdCell(deref(g.StationName)), derefFloat(g.Latitude, 6), derefFloat(g.Longitude, 6),
+				derefFloat(g.AntennaDiameter, 1), deref(g.Source), passageCell(g.SourcePassage))
 		}
 	}
 	if len(f.SpectrumData) > 0 || len(f.GroundStations) > 0 {
-		b.WriteString("\n_Spectrum and sites are the FCC's own record of this filing (IBFS, which ends in June 2025)._\n")
+		b.WriteString("\n_Spectrum and sites are the FCC's own record of this filing: the ICFS Schedule B, each row with where it was read; the IBFS import (to June 2025) only where ICFS has none._\n")
 	}
+	writeAuthorizations(&b, f.Authorizations)
 
 	if len(f.Signals) > 0 {
 		b.WriteString("\n## Signals\n")
@@ -2387,4 +2459,69 @@ type positionSearchRow struct {
 	TargetParty           *string  `json:"target_party"`
 	SourcePage            *int     `json:"source_page"`
 	Confidence            *float64 `json:"confidence"`
+}
+
+// writeAuthorizations lists the licence and grant documents published for
+// the filing: what each authorizes, with where it was read; up to twelve
+// conditions, each cut at 600 characters (a condition can hold a 16,000
+// character table of sites; the API has the full text). Contact details are
+// never there: the API does not hold them.
+func writeAuthorizations(b *strings.Builder, items []authorizationItem) {
+	if len(items) == 0 {
+		return
+	}
+	b.WriteString("\n## Authorizations (licence and grant documents)\n")
+	for _, a := range items {
+		head := a.DocumentKind
+		if a.FileNumber != nil {
+			head += " " + *a.FileNumber
+		}
+		fmt.Fprintf(b, "\n**%s**", head)
+		term := ""
+		switch {
+		case a.TermBegin != nil && a.TermEnd != nil:
+			term = *a.TermBegin + " to " + *a.TermEnd
+		case a.TermBegin != nil:
+			term = "from " + *a.TermBegin
+		case a.TermEnd != nil:
+			term = "to " + *a.TermEnd
+		}
+		var parts []string
+		for _, p := range []struct{ label, v string }{{"licensee", deref(a.Licensee)}, {"call sign", deref(a.CallSign)},
+			{"type", deref(a.AuthorizationType)}, {"disposition", deref(a.Disposition)}, {"granted", deref(a.GrantDate)},
+			{"term", term}} {
+			if p.v != "" && p.v != "-" {
+				parts = append(parts, p.label+": "+p.v)
+			}
+		}
+		if len(parts) > 0 {
+			b.WriteString(" — " + strings.Join(parts, "; "))
+		}
+		fmt.Fprintf(b, "\nRead from: %s\n", passageCell(a.SourcePassage))
+		if len(a.Frequencies) > 0 {
+			b.WriteString("| Low (MHz) | High (MHz) | Direction | Emission bandwidth (MHz) | Read at |\n|---|---|---|---|---|\n")
+			for _, q := range a.Frequencies {
+				var bw []string
+				for _, w := range q.EmissionBandwidthMHz {
+					bw = append(bw, strconv.FormatFloat(w, 'f', -1, 64))
+				}
+				at := "-"
+				if q.SourcePassage != nil {
+					at = mdCell(q.SourcePassage.Locator)
+				}
+				fmt.Fprintf(b, "| %s | %s | %s | %s | %s |\n", strconv.FormatFloat(q.FreqLowMHz, 'f', -1, 64),
+					strconv.FormatFloat(q.FreqHighMHz, 'f', -1, 64), deref(q.Direction), strings.Join(bw, ", "), at)
+			}
+		}
+		for _, x := range a.Sites {
+			fmt.Fprintf(b, "Site %s: %s, %s\n", deref(x.SiteID), derefFloat(x.Latitude, 6), derefFloat(x.Longitude, 6))
+		}
+		for i, c := range a.Conditions {
+			if i == 12 {
+				fmt.Fprintf(b, "... and %d more conditions\n", len(a.Conditions)-12)
+				break
+			}
+			fmt.Fprintf(b, "%d. %s\n", c.Number, truncate(c.Text, 600))
+		}
+	}
 }

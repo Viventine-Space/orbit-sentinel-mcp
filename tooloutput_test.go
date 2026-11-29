@@ -175,9 +175,11 @@ func TestRowTablesKeepIDs(t *testing.T) {
 		{"satellite", satelliteTable, `{"name":"STARLINK-1007","norad_cat_id":44713,"cospar_id":"2019-074A","operator_name":"SpaceX","operator_country":"US","orbit_class":"LEO","perigee_km":540.4,"apogee_km":551,"inclination_deg":53.05,"object_type":"PAYLOAD","orbital_status":"ON_ORBIT","launch_date":"2019-11-11","alternate_names":["Starlink 1007"]}`,
 			[]string{"| STARLINK-1007 | 44713 | 2019-074A | SpaceX | US | LEO | 540 | 551 | 53.05 | PAYLOAD | ON_ORBIT | 2019-11-11 | - | - | Starlink 1007 |"}},
 		{"spectrum", spectrumTable, `{"frequency_low_mhz":11700,"frequency_high_mhz":12200,"direction":"downlink","filing_id":"f-1","source_agency":"FCC","source_id":"SAT-LOA-1","filed_date":"2020-05-26","applicant":"Space Exploration Holdings"}`,
-			[]string{"| 11700 | 12200 | downlink | - | - | FCC | SAT-LOA-1 | - | 2020-05-26 | Space Exploration Holdings | f-1 |"}},
+			[]string{"| 11700 | 12200 | downlink | - | - | FCC | SAT-LOA-1 | - | 2020-05-26 | Space Exploration Holdings | f-1 | - | - |"}},
+		{"spectrum with passage", spectrumTable, `{"frequency_low_mhz":2075.6504,"frequency_high_mhz":2075.6504,"direction":"uplink","filing_id":"f-2","source_agency":"FCC","source_id":"SES-STA-1","source":"FCC ICFS Schedule B","source_passage":{"source_object_id":"2b5cf109-c7d8","source_system":"fcc_icfs_api","locator":"result.records[4].schedule_b[0].site[0].esaf[0].ofb[2]"}}`,
+			[]string{"| 2075.6504 | 2075.6504 | uplink | - | - | FCC | SES-STA-1 | - | - | - | f-2 | FCC ICFS Schedule B | fcc_icfs_api 2b5cf109 @ result.records[4].schedule_b[0].site[0].esaf[0].ofb[2] |"}},
 		{"ground station", groundStationTable, `{"source":"fcc_ibfs","station_name":"E190123","operator":"SpaceX","state":"HI","latitude":21.3069,"longitude":-157.8583,"frequency_bands":["Ka","Ku"],"distance_km":12.34}`,
-			[]string{"| fcc_ibfs | E190123 | SpaceX | HI | 21.3069 | -157.8583 | 12.3 | Ka,Ku | - | - |"}},
+			[]string{"| fcc_ibfs | E190123 | SpaceX | HI | 21.3069 | -157.8583 | 12.3 | Ka,Ku | - | - | - |"}},
 		{"space station", spaceStationTable, `{"call_sign":"S2357","system_name":"Lightspeed","operator_name":"Telesat","licensing_admin":"Canada","is_ngso":true,"frequencies":"17.8-20.2 GHz|27.5-30 GHz","granted":true,"foreign":true,"us_market_access":true,"entity_id":"e-1"}`,
 			[]string{"| S2357 | Lightspeed | Telesat | Canada | NGSO | - | 17.8-20.2 GHz\\|27.5-30 GHz | - | yes | yes | yes | e-1 |"}},
 	}
@@ -266,8 +268,8 @@ func TestFormatFilingShowsSourceAndSummaryLabel(t *testing.T) {
 	}`))
 	for _, want := range []string{
 		"_Written by software; not checked against the source._",
-		"| 3700.0 | 4200.0 | downlink | Z | 36M0G7W | FCC IBFS record |",
-		"| Goochland, VA | 37.6763 | -77.8879 | 3.7 | FCC IBFS record |",
+		"| 3700 | 4200 | downlink | Z | 36M0G7W | FCC IBFS record | - |",
+		"| Goochland, VA | 37.676283 | -77.887939 | 3.7 | FCC IBFS record | - |",
 		"the FCC's own record of this filing",
 	} {
 		if !strings.Contains(out, want) {
@@ -277,6 +279,38 @@ func TestFormatFilingShowsSourceAndSummaryLabel(t *testing.T) {
 	for _, bad := range []string{"Confidence", "Extraction", "extracted", "Orbital Parameters"} {
 		if strings.Contains(out, bad) {
 			t.Errorf("output contains %q:\n%s", bad, out)
+		}
+	}
+}
+
+// B18: a value read from the facts shows where it was read, and the licence
+// and grant documents are listed with their frequencies and conditions.
+func TestFormatFilingShowsPassagesAndAuthorizations(t *testing.T) {
+	out := formatFiling(json.RawMessage(`{
+		"id": "f1", "source_agency": "FCC", "source_id": "SES-STA-20250604-00869", "filing_type": "EARTH_STATION_PERMIT", "status": "GRANTED",
+		"spectrum_data": [{"frequency_low_mhz": 2065.29, "frequency_high_mhz": 2065.411, "direction": "uplink", "polarization": "Right and Left Hand Circular",
+			"emission": "120KG1D", "source": "FCC ICFS Schedule B",
+			"source_passage": {"source_object_id": "2b5cf109-c7d8-4c54", "source_system": "fcc_icfs_api", "locator": "result.records[4].schedule_b[0].site[0].esaf[0].ofb[2]"}}],
+		"ground_stations": [],
+		"authorizations": [{"document_kind": "grant", "file_number": "SES-STA-20250604-00869", "licensee": "Kongsberg Satellite Services AS",
+			"authorization_type": "STA", "disposition": "granted", "grant_date": "2025-07-03", "term_begin": "2025-07-03", "term_end": "2025-08-31",
+			"source_passage": {"source_object_id": "95b03ba3-bea8", "source_system": "fcc_icfs_attachment", "locator": "text@09b77d36d5bd file_number=text[69:91]",
+				"document_url": "/api/v1/attachments/a6780e49/download"},
+			"frequencies": [{"frequency_low_mhz": 2061.5, "frequency_high_mhz": 2061.5, "direction": "uplink", "emission_bandwidth_mhz": [0.28],
+				"source_passage": {"locator": "text@09b77d36d5bd text[797:807]"}}],
+			"sites": [], "conditions": [{"number": 1, "text": "Operations must be on a non-interference basis."}]}],
+		"orbital_parameters": [], "signals": []
+	}`))
+	for _, want := range []string{
+		"| 2065.29 | 2065.411 | uplink | Right and Left Hand Circular | 120KG1D | FCC ICFS Schedule B | fcc_icfs_api 2b5cf109 @ result.records[4].schedule_b[0].site[0].esaf[0].ofb[2] |",
+		"## Authorizations (licence and grant documents)",
+		"**grant SES-STA-20250604-00869** — licensee: Kongsberg Satellite Services AS; type: STA; disposition: granted; granted: 2025-07-03; term: 2025-07-03 to 2025-08-31",
+		"Read from: fcc_icfs_attachment 95b03ba3 @ text@09b77d36d5bd file_number=text[69:91] (/api/v1/attachments/a6780e49/download)",
+		"| 2061.5 | 2061.5 | uplink | 0.28 | text@09b77d36d5bd text[797:807] |",
+		"1. Operations must be on a non-interference basis.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
 }
