@@ -39,7 +39,7 @@ type searchFilingsInput struct {
 }
 
 type getFilingInput struct {
-	ID string `json:"id" jsonschema:"Filing UUID or agency file number (e.g. SES-STA-20250604-00870, LLO-22-126). A file number shared by several filings returns an error listing their UUIDs. Not a call sign: for a station call sign such as E970199 use search_filings call_sign. Not an SEC accession number (0001415404-26-000042): use search_sec_filings accession_number"`
+	ID string `json:"id" jsonschema:"Filing UUID or agency file number (e.g. SES-STA-20250604-00870, LLO-22-126). A file number shared by several filings returns an error listing their UUIDs. Not a call sign: for a station call sign such as E970199 use get_fcc_station, or search_filings call_sign for its filings. Not an SEC accession number (0001415404-26-000042): use search_sec_filings accession_number"`
 }
 
 type searchSemanticInput struct {
@@ -164,6 +164,11 @@ type spaceStationAuthorizationsInput struct {
 	Granted        *bool  `json:"granted,omitempty" jsonschema:"true for rows with an entry in the list's Grant column, false for rows without. The FCC fills it for U.S.-licensed systems too, so U.S. market access is granted=true with foreign=true"`
 	CountOnly      bool   `json:"count_only,omitempty" jsonschema:"Return only total (the full match count), no rows. Use for any 'how many' question"`
 	Limit          int    `json:"limit,omitempty" jsonschema:"Max rows returned (default 50, max 500). total always reports the full match count regardless of limit; rows cannot be paged. Output keeps the rows that fit in about 40 KB and says how many it left out"`
+}
+
+type getFCCStationInput struct {
+	CallSign string `json:"call_sign" jsonschema:"FCC call sign of a space or earth station, e.g. E2266 or S2983. A pair written as S2983/3018 is read as its first call sign; each has its own history"`
+	Date     string `json:"date,omitempty" jsonschema:"Read the station as it stood on this date (YYYY-MM-DD; default today; not in the future)"`
 }
 
 type researchInput struct {
@@ -790,6 +795,17 @@ func registerTools(s *mcp.Server, client *APIClient) {
 			return errorResult("Error fetching filing: " + err.Error()), nil, nil
 		}
 		return textResult(formatFiling(data)), nil, nil
+	})
+
+	wrapAddTool(s, &mcp.Tool{
+		Name:        "get_fcc_station",
+		Description: "Look up an FCC call sign (space station or earth station) as it stood on a date, default today: whether a grant was in force, who held it, the authorizations in force with the sites and frequencies each filing states, the special temporary authorities in force, and the call sign's whole history: each granted filing, when it was in force and how it ended, and each holder between completed assignments. Worked out from the FCC's records (ICFS, the IBFS bulk file to June 2025, Actions Taken notices). Use for 'was E190825 licensed on 2020-01-01, and to whom?' or 'what is in force under S2983 today?'. For every filing under a call sign, granted or not, use search_filings call_sign.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, input getFCCStationInput) (*mcp.CallToolResult, any, error) {
+		data, err := client.GetFCCStation(ctx, strings.TrimSpace(input.CallSign), input.Date)
+		if err != nil {
+			return errorResult("Error fetching FCC station: " + err.Error()), nil, nil
+		}
+		return textResult(formatFCCStation(data)), nil, nil
 	})
 
 	wrapAddTool(s, &mcp.Tool{
@@ -2524,4 +2540,142 @@ func writeAuthorizations(b *strings.Builder, items []authorizationItem) {
 			fmt.Fprintf(b, "%d. %s\n", c.Number, truncate(c.Text, 600))
 		}
 	}
+}
+
+// fccStation is an FCC call sign as it stood on a date (Orbit Sentinel B19,
+// GET /api/v1/fcc-stations/{call_sign}). Status is in_force, not_in_force or
+// unknown (the last grant ended on a date the FCC does not give).
+type fccStation struct {
+	CallSign       string                 `json:"call_sign"`
+	StationType    string                 `json:"station_type"`
+	AsOf           string                 `json:"as_of"`
+	Status         string                 `json:"status"`
+	Holder         *string                `json:"holder"`
+	Authorizations []stationAuthorization `json:"authorizations"`
+	TemporaryAuths []stationPeriod        `json:"special_temporary_authorities"`
+	History        []stationPeriod        `json:"history"`
+	Holders        []stationHolder        `json:"holders"`
+	Note           string                 `json:"note"`
+}
+
+type stationPeriod struct {
+	FileNumber    string         `json:"file_number"`
+	FilingID      *string        `json:"filing_id"`
+	Kind          string         `json:"kind"`
+	ValidFrom     string         `json:"valid_from"`
+	ValidTo       *string        `json:"valid_to"`
+	TermEnd       *string        `json:"term_end"`
+	EndReason     *string        `json:"end_reason"`
+	EndedBy       *string        `json:"ended_by"`
+	SourcePassage *sourcePassage `json:"source_passage"`
+}
+
+type stationAuthorization struct {
+	stationPeriod
+	Sites       []groundStationItem `json:"sites"`
+	Frequencies []spectrumItem      `json:"frequencies"`
+}
+
+type stationHolder struct {
+	Name      *string `json:"name"`
+	ValidFrom *string `json:"valid_from"`
+	ValidTo   *string `json:"valid_to"`
+	EndedBy   *string `json:"ended_by"`
+}
+
+// Rows shown per authorization's sites and frequencies, and of the history;
+// the rest are counted and left to get_filing_detail.
+const (
+	stationRowsPerAuthorization = 25
+	stationHistoryRows          = 60
+)
+
+func formatFCCStation(data json.RawMessage) string {
+	var st fccStation
+	if err := json.Unmarshal(data, &st); err != nil {
+		return "Error parsing FCC station: " + err.Error()
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# FCC call sign %s (%s) as of %s\n\n", st.CallSign, st.StationType, st.AsOf)
+	holder := "-"
+	if st.Status != "not_in_force" {
+		holder = "not in the record"
+		if st.Holder != nil {
+			holder = mdCell(*st.Holder)
+		}
+	}
+	fmt.Fprintf(&b, "**Status:** %s | **Holder:** %s\n", st.Status, holder)
+	if st.Status == "unknown" {
+		b.WriteString("_unknown: the last grant ended on a date the FCC's records do not give._\n")
+	}
+
+	if len(st.Authorizations) > 0 {
+		b.WriteString("\n## Authorizations in force\n")
+		for _, a := range st.Authorizations {
+			fmt.Fprintf(&b, "\n**%s** (filing %s) — in force from %s", a.FileNumber, deref(a.FilingID), a.ValidFrom)
+			if a.TermEnd != nil {
+				fmt.Fprintf(&b, "; term ends %s", *a.TermEnd)
+			}
+			fmt.Fprintf(&b, "\nRead from: %s\n", passageCell(a.SourcePassage))
+			if len(a.Sites) > 0 {
+				b.WriteString("\n| Site | Latitude | Longitude | Largest antenna (m) | Read from |\n|------|----------|-----------|---------------------|-----------|\n")
+				for _, g := range a.Sites[:min(len(a.Sites), stationRowsPerAuthorization)] {
+					fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", deref(g.StationName), derefFloat(g.Latitude, 6), derefFloat(g.Longitude, 6),
+						derefFloat(g.AntennaDiameter, 1), passageCell(g.SourcePassage))
+				}
+				if n := len(a.Sites) - stationRowsPerAuthorization; n > 0 {
+					fmt.Fprintf(&b, "\n... and %d more sites: get_filing_detail %s\n", n, a.FileNumber)
+				}
+			}
+			if len(a.Frequencies) > 0 {
+				b.WriteString("\n| Low (MHz) | High (MHz) | Direction | Polarization | Emission | Read from |\n|-----------|------------|-----------|--------------|----------|-----------|\n")
+				for _, s := range a.Frequencies[:min(len(a.Frequencies), stationRowsPerAuthorization)] {
+					fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", derefFloat(s.FrequencyLow, -1), derefFloat(s.FrequencyHigh, -1),
+						deref(s.Direction), deref(s.Polarization), deref(s.Emission), passageCell(s.SourcePassage))
+				}
+				if n := len(a.Frequencies) - stationRowsPerAuthorization; n > 0 {
+					fmt.Fprintf(&b, "\n... and %d more frequencies: get_filing_detail %s\n", n, a.FileNumber)
+				}
+			}
+		}
+	}
+
+	if len(st.TemporaryAuths) > 0 {
+		b.WriteString("\n## Special temporary authorities in force\n| File number | Filing ID | From | Term end |\n|-------------|-----------|------|----------|\n")
+		for _, p := range st.TemporaryAuths {
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", mdCell(p.FileNumber), deref(p.FilingID), p.ValidFrom, deref(p.TermEnd))
+		}
+	}
+
+	if len(st.History) > 0 {
+		b.WriteString("\n## History of granted filings\n")
+		rows := st.History
+		if n := len(rows) - stationHistoryRows; n > 0 {
+			fmt.Fprintf(&b, "_The %d earliest of %d are left out._\n", n, len(rows))
+			rows = rows[n:]
+		}
+		b.WriteString("| File number | Kind | From | To | Term end | How it ended | Ended by | Filing ID |\n|-------------|------|------|----|----------|--------------|----------|-----------|\n")
+		for _, p := range rows {
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %s |\n", mdCell(p.FileNumber), p.Kind, p.ValidFrom, deref(p.ValidTo),
+				deref(p.TermEnd), deref(p.EndReason), deref(p.EndedBy), deref(p.FilingID))
+		}
+		b.WriteString("_To '-': no end date in the record (still in force, or ended on a date the FCC does not give)._\n")
+	}
+
+	if len(st.Holders) > 0 {
+		b.WriteString("\n## Holders (between completed assignments)\n| Holder | From | To | Ended by |\n|--------|------|----|----------|\n")
+		for _, h := range st.Holders {
+			name := "not in the record"
+			if h.Name != nil {
+				name = mdCell(*h.Name)
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", name, deref(h.ValidFrom), deref(h.ValidTo), deref(h.EndedBy))
+		}
+	}
+
+	if st.Note != "" {
+		fmt.Fprintf(&b, "\n_%s_\n", st.Note)
+	}
+	b.WriteString("\n_Source: FCC records as read by Orbit Sentinel. Only cite facts shown above._\n")
+	return b.String()
 }

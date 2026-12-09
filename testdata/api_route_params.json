@@ -21,6 +21,7 @@
     "top_movers"
   ],
   "/api/v1/attachments/{id}/download": [],
+  "/api/v1/attachments/{id}/text": [],
   "/api/v1/bonds": [
     "entity_id",
     "operator",
@@ -37,10 +38,12 @@
   "/api/v1/bonds/summary": [],
   "/api/v1/entities": [
     "country",
+    "has_filings",
     "limit",
     "page",
     "per_page",
     "q",
+    "sort",
     "type"
   ],
   "/api/v1/entities/{id}": [
@@ -75,8 +78,10 @@
     "call_sign",
     "docket",
     "entity_id",
+    "exclude_type",
     "filed_after",
     "filed_before",
+    "has_content",
     "has_mpl",
     "limit",
     "min_liability_usd",
@@ -85,6 +90,9 @@
     "source_id_prefix",
     "status",
     "type"
+  ],
+  "/api/v1/fcc-stations/{call_sign}": [
+    "date"
   ],
   "/api/v1/federal-awards": [
     "agency",
@@ -105,14 +113,17 @@
     "count_only",
     "docket",
     "entity_id",
+    "exclude_type",
     "filed_after",
     "filed_before",
+    "has_content",
     "has_mpl",
     "limit",
     "min_liability_usd",
     "page",
     "per_page",
     "q",
+    "sort",
     "source_id",
     "source_id_prefix",
     "status",
@@ -157,6 +168,7 @@
     "limit"
   ],
   "/api/v1/milestones/summary": [],
+  "/api/v1/positions/search": [],
   "/api/v1/runs": [
     "limit"
   ],

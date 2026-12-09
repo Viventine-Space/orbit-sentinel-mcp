@@ -12,6 +12,10 @@
     "desc": "Get full details of a specific regulatory filing, by UUID or agency file number: dates, parties, documents, related filings, and for FCC earth-station filings the spectrum and sites from the FCC's own record (the ICFS Schedule B, every year, each value with where it was read; the IBFS import to June 2025 only where ICFS has none) and the licence and grant documents with their frequencies and conditions. Summaries are labelled as written by software and not checked against the source."
   },
   {
+    "name": "get_fcc_station",
+    "desc": "Look up an FCC call sign (space station or earth station) as it stood on a date, default today: whether a grant was in force, who held it, the authorizations in force with the sites and frequencies each filing states, the special temporary authorities in force, and the call sign's whole history: each granted filing, when it was in force and how it ended, and each holder between completed assignments. Worked out from the FCC's records (ICFS, the IBFS bulk file to June 2025, Actions Taken notices). Use for 'was E190825 licensed on 2020-01-01, and to whom?' or 'what is in force under S2983 today?'. For every filing under a call sign, granted or not, use search_filings call_sign."
+  },
+  {
     "name": "search_semantic",
     "desc": "Semantic vector search across filing text using natural language. Uses nomic-embed-text-v1.5 embeddings to find filings by meaning, not just keywords. Note: FCC filings have limited embedding coverage — use search_filings for FCC keyword search."
   },
