@@ -231,6 +231,11 @@ func (c *APIClient) GetFiling(ctx context.Context, id string) (json.RawMessage, 
 	return c.doGet(ctx, "/api/v1/filings/"+url.PathEscape(id))
 }
 
+// GetFCCStation calls GET /api/v1/fcc-stations/{call_sign}.
+func (c *APIClient) GetFCCStation(ctx context.Context, callSign, date string) (json.RawMessage, error) {
+	return c.doGet(ctx, buildPath("/api/v1/fcc-stations/"+url.PathEscape(callSign), map[string]string{"date": date}))
+}
+
 // SearchSpectrum calls GET /api/v1/spectrum.
 func (c *APIClient) SearchSpectrum(ctx context.Context, params map[string]string) (json.RawMessage, error) {
 	return c.doGet(ctx, buildPath("/api/v1/spectrum", params))

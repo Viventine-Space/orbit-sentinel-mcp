@@ -314,3 +314,76 @@ func TestFormatFilingShowsPassagesAndAuthorizations(t *testing.T) {
 		}
 	}
 }
+
+func TestGetFCCStation(t *testing.T) {
+	var gotPath, gotDate string
+	body := `{"call_sign": "E190825", "station_type": "earth_station", "as_of": "2020-01-01", "status": "in_force", "holder": "Example Teleport LLC",
+		"authorizations": [{"file_number": "SES-LIC-20190702-00911", "filing_id": "f-lic", "kind": "authorization", "valid_from": "2019-10-02",
+			"valid_to": "2024-03-01", "term_end": "2034-10-02", "end_reason": "replaced", "ended_by": "SES-MOD-20240105-00012",
+			"source_passage": {"source_object_id": "2b5cf109-c7d8-4c54", "source_system": "fcc_icfs_api", "locator": "result.records[0]"},
+			"sites": [{"station_name": "Fixed | Site 1", "latitude": 38.9, "longitude": -77.04, "antenna_diameter_m": 9.2, "source": "FCC ICFS Schedule B"}],
+			"frequencies": [{"frequency_low_mhz": 5925, "frequency_high_mhz": 6425, "direction": "uplink", "polarization": "Linear", "emission": "36M0G7W"}]}],
+		"special_temporary_authorities": [{"file_number": "SES-STA-20191201-01234", "filing_id": null, "kind": "sta", "valid_from": "2019-12-05", "term_end": "2020-06-02"}],
+		"history": [{"file_number": "SES-LIC-20190702-00911", "filing_id": "f-lic", "kind": "authorization", "valid_from": "2019-10-02", "valid_to": "2024-03-01",
+			"term_end": "2034-10-02", "end_reason": "replaced", "ended_by": "SES-MOD-20240105-00012"},
+			{"file_number": "SES-MOD-20240105-00012", "filing_id": "f-mod", "kind": "authorization", "valid_from": "2024-03-01", "valid_to": null, "term_end": "2034-10-02"}],
+		"holders": [{"name": "Example Teleport LLC", "valid_from": null, "valid_to": "2022-05-01", "ended_by": "SES-ASG-20220301-00100"},
+			{"name": null, "valid_from": "2022-05-01", "valid_to": null, "ended_by": null}],
+		"note": "Dates and holders are worked out from the FCC's records."}`
+	cs := newTestSession(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotDate = r.URL.Path, r.URL.Query().Get("date")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	out := callText(t, cs, "get_fcc_station", map[string]any{"call_sign": " E190825 ", "date": "2020-01-01"})
+	if gotPath != "/api/v1/fcc-stations/E190825" || gotDate != "2020-01-01" {
+		t.Errorf("request %s date=%q", gotPath, gotDate)
+	}
+	for _, want := range []string{
+		"# FCC call sign E190825 (earth_station) as of 2020-01-01",
+		"**Status:** in_force | **Holder:** Example Teleport LLC",
+		"**SES-LIC-20190702-00911** (filing f-lic) — in force from 2019-10-02; term ends 2034-10-02",
+		"Read from: fcc_icfs_api 2b5cf109 @ result.records[0]",
+		`| Fixed \| Site 1 | 38.900000 | -77.040000 | 9.2 | - |`,
+		"| 5925 | 6425 | uplink | Linear | 36M0G7W | - |",
+		"| SES-STA-20191201-01234 | - | 2019-12-05 | 2020-06-02 |",
+		"| SES-LIC-20190702-00911 | authorization | 2019-10-02 | 2024-03-01 | 2034-10-02 | replaced | SES-MOD-20240105-00012 | f-lic |",
+		"| SES-MOD-20240105-00012 | authorization | 2024-03-01 | - | 2034-10-02 | - | - | f-mod |",
+		"| Example Teleport LLC | - | 2022-05-01 | SES-ASG-20220301-00100 |",
+		"| not in the record | 2022-05-01 | - | - |",
+		"_Dates and holders are worked out from the FCC's records._",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestFormatFCCStationCapsRows(t *testing.T) {
+	var sites, freqs, hist []string
+	for i := range 30 {
+		sites = append(sites, fmt.Sprintf(`{"station_name": "S%d"}`, i))
+		freqs = append(freqs, fmt.Sprintf(`{"frequency_low_mhz": %d}`, i))
+	}
+	for i := range 70 {
+		hist = append(hist, fmt.Sprintf(`{"file_number": "SES-STA-%04d", "kind": "sta", "valid_from": "2020-01-01"}`, i))
+	}
+	out := formatFCCStation(json.RawMessage(fmt.Sprintf(`{"call_sign": "S2983", "station_type": "space_station", "as_of": "2026-12-09",
+		"status": "not_in_force", "holder": "Ignored Corp",
+		"authorizations": [{"file_number": "SAT-LOA-1", "valid_from": "2020-01-01", "sites": [%s], "frequencies": [%s]}], "history": [%s]}`,
+		strings.Join(sites, ","), strings.Join(freqs, ","), strings.Join(hist, ","))))
+	for _, want := range []string{
+		"**Status:** not_in_force | **Holder:** -",
+		"... and 5 more sites: get_filing_detail SAT-LOA-1",
+		"... and 5 more frequencies: get_filing_detail SAT-LOA-1",
+		"_The 10 earliest of 70 are left out._",
+		"| SES-STA-0069 |",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "| SES-STA-0009 |") || strings.Contains(out, "Ignored Corp") {
+		t.Errorf("output shows rows or a holder it should leave out:\n%s", out)
+	}
+}
