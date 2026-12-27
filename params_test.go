@@ -114,8 +114,7 @@ func TestToolQueryKeysAllowedByAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range tools.Tools {
-		// Both boolean settings: some flags switch the endpoint
-		// (milestone_adherence summary=true calls /milestones/summary).
+		// Both boolean settings: a flag may switch the endpoint.
 		for _, b := range []bool{true, false} {
 			callText(t, cs, tool.Name, argsFor(t, tool.InputSchema, b))
 		}

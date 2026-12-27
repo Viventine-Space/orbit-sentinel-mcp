@@ -350,34 +350,14 @@ func (c *APIClient) GetLaunchHistory(ctx context.Context, params map[string]stri
 	return c.doGet(ctx, buildPath("/api/v1/launches", params))
 }
 
-// GetBondPortfolio calls GET /api/v1/bonds.
-func (c *APIClient) GetBondPortfolio(ctx context.Context, params map[string]string) (json.RawMessage, error) {
-	return c.doGet(ctx, buildPath("/api/v1/bonds", params))
-}
-
-// GetBondSummary calls GET /api/v1/bonds/summary.
-func (c *APIClient) GetBondSummary(ctx context.Context) (json.RawMessage, error) {
-	return c.doGet(ctx, "/api/v1/bonds/summary")
-}
-
 // GetFinancialResponsibility calls GET /api/v1/financial-responsibility.
 func (c *APIClient) GetFinancialResponsibility(ctx context.Context, params map[string]string) (json.RawMessage, error) {
 	return c.doGet(ctx, buildPath("/api/v1/financial-responsibility", params))
 }
 
-// GetMilestones calls GET /api/v1/milestones.
-func (c *APIClient) GetMilestones(ctx context.Context, params map[string]string) (json.RawMessage, error) {
-	return c.doGet(ctx, buildPath("/api/v1/milestones", params))
-}
-
 // SearchSpaceStationAuthorizations calls GET /api/v1/space-station-authorizations.
 func (c *APIClient) SearchSpaceStationAuthorizations(ctx context.Context, params map[string]string) (json.RawMessage, error) {
 	return c.doGet(ctx, buildPath("/api/v1/space-station-authorizations", params))
-}
-
-// GetMilestonesSummary calls GET /api/v1/milestones/summary.
-func (c *APIClient) GetMilestonesSummary(ctx context.Context) (json.RawMessage, error) {
-	return c.doGet(ctx, "/api/v1/milestones/summary")
 }
 
 // Research leg names. These are contract: they appear verbatim in the
