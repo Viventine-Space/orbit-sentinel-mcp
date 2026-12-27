@@ -22,20 +22,6 @@
   ],
   "/api/v1/attachments/{id}/download": [],
   "/api/v1/attachments/{id}/text": [],
-  "/api/v1/bonds": [
-    "entity_id",
-    "operator",
-    "orbit_type",
-    "page",
-    "per_page"
-  ],
-  "/api/v1/bonds/events": [
-    "entity_id",
-    "event_type",
-    "page",
-    "per_page"
-  ],
-  "/api/v1/bonds/summary": [],
   "/api/v1/entities": [
     "country",
     "has_filings",
@@ -161,13 +147,6 @@
     "limit",
     "vehicle"
   ],
-  "/api/v1/milestones": [
-    "call_sign",
-    "classification",
-    "is_ngso",
-    "limit"
-  ],
-  "/api/v1/milestones/summary": [],
   "/api/v1/positions/search": [],
   "/api/v1/runs": [
     "limit"

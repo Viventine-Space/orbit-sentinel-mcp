@@ -93,6 +93,11 @@ func TestSchemaTextMatchesAPIBehavior(t *testing.T) {
 	if !strings.Contains(se["country"], "name") {
 		t.Errorf("search_entities.country does not say it accepts a country name: %q", se["country"])
 	}
+	for _, name := range []string{"get_bond_portfolio", "milestone_adherence"} {
+		if _, ok := props[name]; ok {
+			t.Errorf("%s is still registered; the API does not serve it", name)
+		}
+	}
 	if _, ok := props["search_positions"]; ok {
 		t.Errorf("search_positions is still registered; the API withdrew positions on 2026-11-26")
 	}

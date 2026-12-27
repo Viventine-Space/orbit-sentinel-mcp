@@ -207,20 +207,11 @@ type getLaunchHistoryInput struct {
 	Limit    int    `json:"limit,omitempty" jsonschema:"Max launches to return (default 20, max 100)"`
 }
 
-type getBondPortfolioInput struct {
-	OrbitType string `json:"orbit_type,omitempty" jsonschema:"Filter by orbit type: NGSO or GSO"`
-	Operator  string `json:"operator,omitempty" jsonschema:"Search operator name (partial match)"`
-	EntityID  string `json:"entity_id,omitempty" jsonschema:"Filter by entity UUID"`
-	Page      int    `json:"page,omitempty" jsonschema:"Page number (default 1)"`
-	PerPage   int    `json:"per_page,omitempty" jsonschema:"Results per page (default 20, max 100)"`
-}
-
-type milestoneAdherenceInput struct {
-	CallSign       string `json:"call_sign,omitempty" jsonschema:"Filter by FCC call sign (exact match)"`
-	Classification string `json:"classification,omitempty" jsonschema:"Filter by classification: met|met_computed|met_late|pending|extended|waived|missed|verification_required|not_deployment_obligation|attribution_ambiguous|attribution_undetermined|unknown. 'missed_unverified' no longer exists — unverified adverse grades are now 'verification_required'"`
-	IsNGSO         *bool  `json:"is_ngso,omitempty" jsonschema:"Filter by orbit type: true for NGSO, false for GSO"`
-	Summary        bool   `json:"summary,omitempty" jsonschema:"If true, return aggregate counts for all systems by classification, split GSO/NGSO (is_ngso false/true); call_sign, classification, is_ngso and limit do not apply"`
-	Limit          int    `json:"limit,omitempty" jsonschema:"Max rows returned (default 100, max 500). total is the full match count regardless of limit; rows cannot be paged, so narrow with call_sign, classification or is_ngso. Output keeps the rows that fit in about 40 KB and says how many it left out"`
+type getFinancialResponsibilityInput struct {
+	Operator string `json:"operator,omitempty" jsonschema:"Search operator name (partial match)"`
+	EntityID string `json:"entity_id,omitempty" jsonschema:"Filter by entity UUID"`
+	Page     int    `json:"page,omitempty" jsonschema:"Page number (default 1)"`
+	PerPage  int    `json:"per_page,omitempty" jsonschema:"Results per page (default 20, max 100)"`
 }
 
 // --- Response types for JSON parsing ---
@@ -481,7 +472,6 @@ type screeningMatchItem struct {
 
 type insuranceRiskData struct {
 	FAAMPL       *faaMPLData     `json:"faa_mpl,omitempty"`
-	FCCBonds     *fccBondsData   `json:"fcc_bonds,omitempty"`
 	LossHistory  []lossEventData `json:"loss_history,omitempty"`
 	AnomalyCount int             `json:"anomaly_count"`
 }
@@ -502,11 +492,6 @@ type faaLicenseData struct {
 	ReentryTPL     *int64  `json:"reentry_tpl_usd,omitempty"`
 	EffectiveDate  *string `json:"effective_date,omitempty"`
 	ExpirationDate *string `json:"expiration_date,omitempty"`
-}
-
-type fccBondsData struct {
-	ActiveBonds    int   `json:"active_bonds"`
-	TotalBondValue int64 `json:"total_bond_value_usd"`
 }
 
 type lossEventData struct {
@@ -946,27 +931,16 @@ func registerTools(s *mcp.Server, client *APIClient) {
 		return textResult(formatLaunchHistory(data)), nil, nil
 	})
 
-	// Bond portfolio tool — FCC surety bonds + FAA financial responsibility
 	wrapAddTool(s, &mcp.Tool{
-		Name: "get_bond_portfolio",
-		// The old description advertised "active/theoretical bond amounts" as
-		// two flavours of the same thing, which is how a summarising client
-		// came to quote our 25.165 arithmetic as an operator's posted bond.
-		// Posted and computed are different claims and the schema says so.
-		Description: "Get FCC surety bond portfolio for satellite operators. Two distinct figures per operator: the POSTED bond, which is an amount an FCC document states and is absent for most authorizations, and the COMPUTED 47 CFR 25.165 liability, which is Orbit Sentinel's own arithmetic and is not a bond anyone has posted. Never report a computed figure as an operator's actual bond, and read 'not documented' as unknown rather than zero. Also returns summary statistics and FAA financial responsibility data. Use for questions about satellite operator financial obligations, bond compliance, or TPL coverage.",
-	}, func(ctx context.Context, req *mcp.CallToolRequest, input getBondPortfolioInput) (*mcp.CallToolResult, any, error) {
-		// Always fetch summary
-		summary, summaryErr := client.GetBondSummary(ctx)
-
-		// Fetch portfolio with filters
+		Name:        "get_financial_responsibility",
+		Description: "Get FAA financial responsibility records: the insurance (third-party and government-property liability) that FAA orders require of launch and reentry licensees, by operator or entity. Amounts are as filed; N/A means not stated, not zero. FCC surety bonds and deployment milestones are not covered: say so if asked, do not read that as no bond or no milestone, and use search_filings to find the operator's documents.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, input getFinancialResponsibilityInput) (*mcp.CallToolResult, any, error) {
 		params := map[string]string{}
-		if input.OrbitType != "" {
-			params["orbit_type"] = input.OrbitType
-		}
+		// The operator name wins over entity_id: not every FAA order is
+		// linked to an entity.
 		if input.Operator != "" {
 			params["operator"] = input.Operator
-		}
-		if input.EntityID != "" {
+		} else if input.EntityID != "" {
 			params["entity_id"] = input.EntityID
 		}
 		if input.Page > 0 {
@@ -975,19 +949,11 @@ func registerTools(s *mcp.Server, client *APIClient) {
 		if input.PerPage > 0 {
 			params["per_page"] = strconv.Itoa(input.PerPage)
 		}
-		portfolio, portfolioErr := client.GetBondPortfolio(ctx, params)
-
-		// FAA financial responsibility for the named operator. The operator
-		// name wins over entity_id: not every FAA order is linked to an entity.
-		var faaData json.RawMessage
-		switch {
-		case input.Operator != "":
-			faaData, _ = client.GetFinancialResponsibility(ctx, map[string]string{"operator": input.Operator, "per_page": "100"})
-		case input.EntityID != "":
-			faaData, _ = client.GetFinancialResponsibility(ctx, map[string]string{"entity_id": input.EntityID, "per_page": "100"})
+		data, err := client.GetFinancialResponsibility(ctx, params)
+		if err != nil {
+			return errorResult("Error fetching FAA financial responsibility records: " + err.Error()), nil, nil
 		}
-
-		return textResult(formatBondPortfolio(summary, summaryErr, portfolio, portfolioErr, faaData)), nil, nil
+		return textResult(formatFinancialResponsibility(data)), nil, nil
 	})
 
 	wrapAddTool(s, &mcp.Tool{
@@ -1051,7 +1017,7 @@ func registerTools(s *mcp.Server, client *APIClient) {
 
 	wrapAddTool(s, &mcp.Tool{
 		Name:        "get_entity_dossier",
-		Description: "Get a cross-source dossier for an entity (by UUID): regulatory filings, SEC financial signals, sanctions/export-control screening hits, and asset footprint (satellites, ground stations, federal awards, surety bonds) — counts plus recent samples in one call. The most complete single view of an operator. Set include_family=true to roll the totals up across the entity's corporate family.",
+		Description: "Get a cross-source dossier for an entity (by UUID): regulatory filings, SEC financial signals, sanctions/export-control screening hits, and asset footprint (satellites, ground stations, federal awards) — counts plus recent samples in one call. The most complete single view of an operator. Set include_family=true to roll the totals up across the entity's corporate family.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, input getDossierInput) (*mcp.CallToolResult, any, error) {
 		params := map[string]string{}
 		if input.IncludeFamily {
@@ -1138,31 +1104,6 @@ func registerTools(s *mcp.Server, client *APIClient) {
 		data, err := client.SearchFederalAwards(ctx, params)
 		if err != nil {
 			return errorResult("Error searching federal awards: " + err.Error()), nil, nil
-		}
-		return textResult(formatRows(data, nil)), nil, nil
-	})
-
-	wrapAddTool(s, &mcp.Tool{
-		Name:        "milestone_adherence",
-		Description: "FCC deployment milestone adherence (47 CFR 25.164): which authorized satellite systems met their deployment milestones. Grading is deliberately asymmetric — an adverse grade must be earned, a favourable grade must be labelled. 'missed' and 'met_late' appear only where a human verified a cited FCC document; otherwise the row reads 'verification_required', which asserts nothing about the operator and must not be reported as a miss. Favourable grades are never withheld, so read verification_status: 'arithmetic_corroborated' means the deployment counts independently agree — a computation, not a person, did the corroborating — and 'uncorroborated' means the arithmetic is SILENT, not that it disagrees; no favourable grade is currently contradicted by the data. computed_grade always carries the raw arithmetic even where classification withholds it. Filter by call_sign, classification, is_ngso; set summary=true for aggregate counts, which include withheld_adverse and uncorroborated_favourable.",
-	}, func(ctx context.Context, req *mcp.CallToolRequest, input milestoneAdherenceInput) (*mcp.CallToolResult, any, error) {
-		if input.Summary {
-			data, err := client.GetMilestonesSummary(ctx)
-			if err != nil {
-				return errorResult("Error fetching milestone summary: " + err.Error()), nil, nil
-			}
-			return textResult(formatJSON(data)), nil, nil
-		}
-		params := map[string]string{"call_sign": input.CallSign, "classification": input.Classification}
-		if input.IsNGSO != nil {
-			params["is_ngso"] = strconv.FormatBool(*input.IsNGSO)
-		}
-		if input.Limit > 0 {
-			params["limit"] = strconv.Itoa(input.Limit)
-		}
-		data, err := client.GetMilestones(ctx, params)
-		if err != nil {
-			return errorResult("Error fetching milestones: " + err.Error()), nil, nil
 		}
 		return textResult(formatRows(data, nil)), nil, nil
 	})
@@ -1843,10 +1784,6 @@ func formatEntity(data json.RawMessage) string {
 					deref(l.EffectiveDate), deref(l.ExpirationDate))
 			}
 		}
-		if ir.FCCBonds != nil {
-			fmt.Fprintf(&b, "\n**FCC Surety Bonds:** %d events, total $%s\n",
-				ir.FCCBonds.ActiveBonds, formatUSD(ir.FCCBonds.TotalBondValue))
-		}
 		if ir.AnomalyCount > 0 {
 			fmt.Fprintf(&b, "**Spacecraft Anomalies:** %d historical events\n", ir.AnomalyCount)
 		}
@@ -2285,165 +2222,47 @@ func truncate(s string, maxLen int) string {
 	return mdCell(strings.TrimRight(s[:runeCut(s, maxLen-3)], "\\")) + "..."
 }
 
-// usdOrUnknown renders a nullable dollar figure. A missing value gets the
-// caller's words for absence, never "$0" — the same reason the FAA TPL table
-// below prints "N/A" rather than zeroing a figure it does not have.
-//
-// Distinct from formatUSDPtr, which takes *int64 and always says "-": here the
-// words matter. A bond column has to distinguish "no document states an amount"
-// from "the bond was released and is now zero", and both appear in the same
-// table. Keeps the bond table's existing "$%.0f" so this change is about the
-// null semantics and not about reformatting every figure.
-func usdOrUnknown(v *float64, absent string) string {
-	if v == nil {
-		return absent
+func formatFinancialResponsibility(data json.RawMessage) string {
+	var env struct {
+		Data []struct {
+			Operator        string  `json:"operator"`
+			LicenseNumber   string  `json:"license_number"`
+			VehicleType     string  `json:"vehicle_type"`
+			LaunchSite      string  `json:"launch_site"`
+			PreflightTPLUSD *int64  `json:"preflight_tpl_usd"`
+			FlightTPLUSD    *int64  `json:"flight_tpl_usd"`
+			ReentryTPLUSD   *int64  `json:"reentry_tpl_usd"`
+			GovtPropertyUSD *int64  `json:"govt_property_usd"`
+			LicenseType     string  `json:"license_type"`
+			EffectiveDate   *string `json:"effective_date"`
+			ExpirationDate  *string `json:"expiration_date"`
+		} `json:"data"`
+		Pagination paginationData `json:"pagination"`
 	}
-	return fmt.Sprintf("$%.0f", *v)
-}
-
-func formatBondPortfolio(summary json.RawMessage, summaryErr error, portfolio json.RawMessage, portfolioErr error, faaData json.RawMessage) string {
+	if err := json.Unmarshal(data, &env); err != nil {
+		return formatJSON(data)
+	}
+	if len(env.Data) == 0 {
+		return "No FAA financial responsibility records match."
+	}
+	usd := func(v *int64) string {
+		if v == nil {
+			return "N/A"
+		}
+		return fmt.Sprintf("$%d", *v)
+	}
 	var b strings.Builder
-
-	// Summary section
-	if summaryErr == nil && summary != nil {
-		// DocumentedBonds and TotalComputedBondUSD are pointers because they do
-		// not exist before the API release that split observed bonds from
-		// computed ones. Absent and zero have to stay distinguishable, or this
-		// renderer reports "0 documented bonds" against an older API.
-		var s struct {
-			TotalOperators       int      `json:"total_operators"`
-			ActiveBonds          int      `json:"active_bonds"`
-			ReleasedBonds        int      `json:"released_bonds"`
-			TotalActiveBondUSD   float64  `json:"total_active_bond_usd"`
-			NGSOActiveBondUSD    float64  `json:"ngso_active_bond_usd"`
-			GSOActiveBondUSD     float64  `json:"gso_active_bond_usd"`
-			DocumentedBonds      *int     `json:"documented_bonds"`
-			TotalComputedBondUSD *float64 `json:"total_computed_bond_usd"`
-			TotalEvents          int      `json:"total_events"`
-		}
-		if err := json.Unmarshal(summary, &s); err == nil {
-			b.WriteString("# FCC Surety Bond Portfolio Summary\n\n")
-			fmt.Fprintf(&b, "- **Total Operators:** %d (%d active, %d released)\n", s.TotalOperators, s.ActiveBonds, s.ReleasedBonds)
-			if s.DocumentedBonds != nil {
-				// The totals cover only the authorizations whose bond an FCC
-				// document states. Publishing the sum without that denominator
-				// invites reading it as the industry's whole exposure.
-				fmt.Fprintf(&b, "- **Posted Bonds (from FCC documents):** $%.0f across %d of %d authorizations\n",
-					s.TotalActiveBondUSD, *s.DocumentedBonds, s.TotalOperators)
-				fmt.Fprintf(&b, "- **NGSO:** $%.0f | **GSO:** $%.0f\n", s.NGSOActiveBondUSD, s.GSOActiveBondUSD)
-				if s.TotalComputedBondUSD != nil {
-					fmt.Fprintf(&b, "- **47 CFR 25.165 computed liability:** $%.0f — our own arithmetic, not bonds anyone has posted\n", *s.TotalComputedBondUSD)
-				}
-			} else {
-				fmt.Fprintf(&b, "- **Total Active Bond Exposure:** $%.0f\n", s.TotalActiveBondUSD)
-				fmt.Fprintf(&b, "- **NGSO:** $%.0f | **GSO:** $%.0f\n", s.NGSOActiveBondUSD, s.GSOActiveBondUSD)
-			}
-			fmt.Fprintf(&b, "- **Bond Events:** %d\n\n", s.TotalEvents)
-		}
+	p := env.Pagination
+	fmt.Fprintf(&b, "## FAA Financial Responsibility (page %d of %d, %d total)\n\n", p.Page, p.TotalPages, p.Total)
+	b.WriteString("| Operator | License | Type | Vehicle | Site | Preflight TPL | Flight TPL | Reentry TPL | Govt property | Effective | Expires |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|\n")
+	for _, item := range env.Data {
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+			truncate(item.Operator, 25), item.LicenseNumber, mdCell(item.LicenseType), mdCell(item.VehicleType),
+			truncate(item.LaunchSite, 20), usd(item.PreflightTPLUSD), usd(item.FlightTPLUSD),
+			usd(item.ReentryTPLUSD), usd(item.GovtPropertyUSD), deref(item.EffectiveDate), deref(item.ExpirationDate))
 	}
-
-	// Portfolio table
-	if portfolioErr == nil && portfolio != nil {
-		var env struct {
-			Data       json.RawMessage `json:"data"`
-			Pagination paginationData  `json:"pagination"`
-		}
-		if err := json.Unmarshal(portfolio, &env); err == nil {
-			// Every dollar field is a pointer. The API now returns null where no
-			// FCC document states an amount, and a plain float64 decodes null
-			// to 0 — which would print "$0" and tell the reader the operator has
-			// no bond obligation. That is a stronger false claim than the
-			// fabricated figure this change exists to remove: a wrong number at
-			// least implies an obligation exists, while "$0" denies one.
-			var items []struct {
-				OperatorName       string   `json:"operator_name"`
-				SystemName         string   `json:"system_name"`
-				CallSign           string   `json:"call_sign"`
-				OrbitType          string   `json:"orbit_type"`
-				ActiveBondUSD      *float64 `json:"active_bond_usd"`
-				ObservedBondSource *string  `json:"observed_bond_source"`
-				ComputedBondUSD    *float64 `json:"computed_bond_usd"`
-				TheoreticalBondUSD *float64 `json:"theoretical_bond_usd"`
-				BondReleased       bool     `json:"bond_released"`
-				DaysSince          *int     `json:"days_since_authorization"`
-			}
-			if err := json.Unmarshal(env.Data, &items); err == nil {
-				p := env.Pagination
-				fmt.Fprintf(&b, "## Bond Portfolio (page %d of %d, %d total)\n\n", p.Page, p.TotalPages, p.Total)
-				if len(items) > 0 {
-					b.WriteString("| Operator | System | Call Sign | Orbit | Posted Bond | 25.165 Computed | Status |\n")
-					b.WriteString("|----------|--------|-----------|-------|-------------|-----------------|--------|\n")
-					for _, item := range items {
-						status := "Active"
-						if item.BondReleased {
-							status = "Released"
-						}
-						// Fall back to theoretical_bond_usd so this renderer is
-						// correct against an API release that has not split the
-						// columns yet.
-						computed := item.ComputedBondUSD
-						if computed == nil {
-							computed = item.TheoreticalBondUSD
-						}
-						fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n",
-							truncate(item.OperatorName, 30), truncate(item.SystemName, 20),
-							item.CallSign, item.OrbitType,
-							usdOrUnknown(item.ActiveBondUSD, "not documented"),
-							usdOrUnknown(computed, "N/A"), status)
-					}
-				} else {
-					b.WriteString("No bond portfolio entries match the criteria.\n")
-				}
-				b.WriteString("\n")
-			}
-		}
-	}
-
-	// FAA Financial Responsibility (if entity-specific)
-	if faaData != nil {
-		var env struct {
-			Data       json.RawMessage `json:"data"`
-			Pagination paginationData  `json:"pagination"`
-		}
-		if err := json.Unmarshal(faaData, &env); err == nil {
-			var items []struct {
-				Operator        string  `json:"operator"`
-				LicenseNumber   string  `json:"license_number"`
-				VehicleType     string  `json:"vehicle_type"`
-				LaunchSite      string  `json:"launch_site"`
-				PreflightTPLUSD *int64  `json:"preflight_tpl_usd"`
-				FlightTPLUSD    *int64  `json:"flight_tpl_usd"`
-				ReentryTPLUSD   *int64  `json:"reentry_tpl_usd"`
-				GovtPropertyUSD *int64  `json:"govt_property_usd"`
-				LicenseType     string  `json:"license_type"`
-				EffectiveDate   *string `json:"effective_date"`
-				ExpirationDate  *string `json:"expiration_date"`
-			}
-			if err := json.Unmarshal(env.Data, &items); err == nil && len(items) > 0 {
-				usd := func(v *int64) string {
-					if v == nil {
-						return "N/A"
-					}
-					return fmt.Sprintf("$%d", *v)
-				}
-				b.WriteString("## FAA Financial Responsibility (TPL Coverage)\n\n")
-				b.WriteString("| Operator | License | Type | Vehicle | Site | Preflight TPL | Flight TPL | Reentry TPL | Govt property | Effective | Expires |\n")
-				b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|\n")
-				for _, item := range items {
-					fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
-						truncate(item.Operator, 25), item.LicenseNumber, mdCell(item.LicenseType), mdCell(item.VehicleType),
-						truncate(item.LaunchSite, 20), usd(item.PreflightTPLUSD), usd(item.FlightTPLUSD),
-						usd(item.ReentryTPLUSD), usd(item.GovtPropertyUSD), deref(item.EffectiveDate), deref(item.ExpirationDate))
-				}
-				b.WriteString("\n")
-			}
-		}
-	}
-
-	if b.Len() == 0 {
-		return "No bond portfolio data available."
-	}
-	b.WriteString("_Source: Orbit Sentinel. Posted bonds are amounts stated in FCC documents; 25.165 computed figures are Orbit Sentinel's own arithmetic, not bonds anyone has posted. \"not documented\" means unknown, not zero. FAA TPL data as filed._\n")
+	b.WriteString("\n_Source: Orbit Sentinel, FAA orders. Amounts as filed; N/A means not stated._\n")
 	return b.String()
 }
 

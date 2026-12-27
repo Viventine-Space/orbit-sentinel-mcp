@@ -229,7 +229,7 @@ func TestToolCallLogsOutputBytes(t *testing.T) {
 // The FAA financial-responsibility table comes from the operator name as well
 // as entity_id (not every FAA order is linked to an entity), and carries the
 // reentry and government-property figures (SpaceBench sweep 10-31 O1, O2).
-func TestBondPortfolioFAAByOperator(t *testing.T) {
+func TestFinancialResponsibilityByOperator(t *testing.T) {
 	var faaQuery string
 	cs := newTestSession(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -241,7 +241,7 @@ func TestBondPortfolioFAAByOperator(t *testing.T) {
 			_, _ = w.Write([]byte(`{}`))
 		}
 	}))
-	out := callText(t, cs, "get_bond_portfolio", map[string]any{"operator": "Varda"})
+	out := callText(t, cs, "get_financial_responsibility", map[string]any{"operator": "Varda"})
 	if !strings.Contains(faaQuery, "operator=Varda") {
 		t.Fatalf("financial-responsibility query = %q, want operator=Varda", faaQuery)
 	}
