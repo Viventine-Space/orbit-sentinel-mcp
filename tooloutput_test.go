@@ -288,6 +288,7 @@ func TestFormatFilingShowsSourceAndSummaryLabel(t *testing.T) {
 func TestFormatFilingShowsPassagesAndAuthorizations(t *testing.T) {
 	out := formatFiling(json.RawMessage(`{
 		"id": "f1", "source_agency": "FCC", "source_id": "SES-STA-20250604-00869", "filing_type": "EARTH_STATION_PERMIT", "status": "GRANTED",
+		"grant_status": {"label": "Granted, ended on 2025-08-31", "in_force": false, "valid_from": "2025-07-03"},
 		"spectrum_data": [{"frequency_low_mhz": 2065.29, "frequency_high_mhz": 2065.411, "direction": "uplink", "polarization": "Right and Left Hand Circular",
 			"emission": "120KG1D", "source": "FCC ICFS Schedule B",
 			"source_passage": {"source_object_id": "2b5cf109-c7d8-4c54", "source_system": "fcc_icfs_api", "locator": "result.records[4].schedule_b[0].site[0].esaf[0].ofb[2]"}}],
@@ -302,6 +303,7 @@ func TestFormatFilingShowsPassagesAndAuthorizations(t *testing.T) {
 		"orbital_parameters": [], "signals": []
 	}`))
 	for _, want := range []string{
+		"**Status:** GRANTED\n**Authorization:** Granted, ended on 2025-08-31 | **Valid from:** 2025-07-03\n",
 		"| 2065.29 | 2065.411 | uplink | Right and Left Hand Circular | 120KG1D | FCC ICFS Schedule B | fcc_icfs_api 2b5cf109 @ result.records[4].schedule_b[0].site[0].esaf[0].ofb[2] |",
 		"## Authorizations (licence and grant documents)",
 		"**grant SES-STA-20250604-00869** — licensee: Kongsberg Satellite Services AS; type: STA; disposition: granted; granted: 2025-07-03; term: 2025-07-03 to 2025-08-31",

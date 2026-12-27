@@ -13,7 +13,7 @@ import (
 // testdata/api_route_params.json is the API's query-key allowlist per GET route
 // (routeParams in orbit-sentinel cmd/api/catalog.go); the API answers any other
 // key with 400 unknown_param. Taken from the deployed API at orbit-sentinel
-// 9bf20d2 (2026-12-09). Refresh it after the API's allowlist changes, from the deployed
+// dbbee90 (2026-12-27). Refresh it after the API's allowlist changes, from the deployed
 // API (its /api/v1/meta lists the same keys; routes it does not check show []):
 //
 //	curl -s https://orbit-sentinel.viventine.com/api/v1/meta | jq -S \

@@ -72,6 +72,8 @@ Agencies: FCC, ITU, UN_OOSA, FAA_AST, NOAA, NTIA, OFCOM_UK, CNES_FR, ACMA_AU, US
 Filing types: SATELLITE_LICENSE, EARTH_STATION_PERMIT, EXPERIMENTAL_LICENSE, SPECIAL_TEMPORARY_AUTH, LAUNCH_LICENSE, REENTRY_LICENSE, REMOTE_SENSING_LICENSE, SPECTRUM_COORDINATION, ADVANCE_PUBLICATION, ORBITAL_DEBRIS_PLAN, ENVIRONMENTAL_ASSESSMENT, MODIFICATION, RENEWAL, TRANSFER_OF_CONTROL, COMMENT, OPPOSITION, EX_PARTE, PETITION, REGISTRATION, OTHER
 Statuses: FILED, ACCEPTED, PUBLIC_NOTICE, COMMENT_PERIOD, UNDER_REVIEW, GRANTED, DENIED, DISMISSED, WITHDRAWN, EXPIRED, CANCELLED, UNKNOWN
 
+GRANTED is the agency's decision; it does not mean the authorization is still in force. For FCC space and earth stations the results say so in words ("Granted, in force until ...", "Granted, ended on ...", "Granted, replaced by ..."). When they say only "Granted" or GRANTED, whether it is still in force is not available. To list what is in force today, use in_force=true on search_filings.
+
 ## Tips
 - Filing dates use YYYY-MM-DD format
 - Entity search supports fuzzy name matching
