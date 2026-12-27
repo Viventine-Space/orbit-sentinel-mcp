@@ -298,9 +298,11 @@ func TestFormatFilingListEscapesCells(t *testing.T) {
 		"data": [
 			{"id": "f1", "source_agency": "FCC", "filing_type": "SATELLITE_LICENSE",
 			 "title": "Application of A|B Corp\nfor modification", "filed_date": "2025-07-01",
-			 "applicant_name": "A|B Corp"}
+			 "status": "UNDER_REVIEW", "applicant_name": "A|B Corp"},
+			{"id": "f2", "source_agency": "FCC", "source_id": "SAT-LOA-1", "filing_type": "SATELLITE_LICENSE", "status": "GRANTED",
+			 "grant_status": {"label": "Granted, replaced by SAT-MOD-2 on 2025-01-15", "in_force": false}}
 		],
-		"pagination": {"page": 1, "per_page": 10, "total": 1, "total_pages": 1}
+		"pagination": {"page": 1, "per_page": 10, "total": 2, "total_pages": 1}
 	}`)
 
 	got := formatFilingList(data)
@@ -316,8 +318,11 @@ func TestFormatFilingListEscapesCells(t *testing.T) {
 	if strings.Count(row, "\n") != 0 {
 		t.Errorf("row contains a newline: %q", row)
 	}
-	if want := "| 1 | f1 | FCC |  | SATELLITE_LICENSE | Application of A\\|B Corp for modification | 2025-07-01 | - | A\\|B Corp |"; row != want {
+	if want := "| 1 | f1 | FCC |  | SATELLITE_LICENSE | UNDER_REVIEW | Application of A\\|B Corp for modification | 2025-07-01 | - | A\\|B Corp |"; row != want {
 		t.Errorf("row = %q, want %q", row, want)
+	}
+	if want := "| 2 | f2 | FCC | SAT-LOA-1 | SATELLITE_LICENSE | Granted, replaced by SAT-MOD-2 on 2025-01-15 |"; !strings.Contains(got, want) {
+		t.Errorf("output lacks %q:\n%s", want, got)
 	}
 }
 

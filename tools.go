@@ -22,7 +22,8 @@ type searchFilingsInput struct {
 	Query          string `json:"q,omitempty" jsonschema:"Search query for filing titles and summaries"`
 	Agency         string `json:"agency,omitempty" jsonschema:"Filter by source agency, one of: ACMA_AU, CNES_FR, FAA_AST, FCC, ITU, NOAA, NTIA, OFCOM_UK, OTHER, STATE_AK, STATE_FL, STATE_TX, STATE_VA, UN_OOSA, USPTO. SEC filings are not here: use search_sec_filings"`
 	Type           string `json:"type,omitempty" jsonschema:"Filter by filing type, one of: ADVANCE_PUBLICATION, COMMENT, EARTH_STATION_PERMIT, ENVIRONMENTAL_ASSESSMENT, EXPERIMENTAL_LICENSE, EX_PARTE, LAUNCH_LICENSE, MODIFICATION, OPPOSITION, ORBITAL_DEBRIS_PLAN, OTHER, PETITION, REENTRY_LICENSE, REGISTRATION, REMOTE_SENSING_LICENSE, RENEWAL, SATELLITE_LICENSE, SPECIAL_TEMPORARY_AUTH, SPECTRUM_COORDINATION, TRANSFER_OF_CONTROL. For FCC application types such as SES-LIC use source_id_prefix"`
-	Status         string `json:"status,omitempty" jsonschema:"Filing (application) status, one of: ACCEPTED, CANCELLED, COMMENT_PERIOD, DENIED, DISMISSED, EXPIRED, FILED, GRANTED, PUBLIC_NOTICE, UNDER_REVIEW, UNKNOWN, WITHDRAWN"`
+	Status         string `json:"status,omitempty" jsonschema:"Filing (application) status, one of: ACCEPTED, CANCELLED, COMMENT_PERIOD, DENIED, DISMISSED, EXPIRED, FILED, GRANTED, PUBLIC_NOTICE, UNDER_REVIEW, UNKNOWN, WITHDRAWN. GRANTED is the agency's decision and stays after the authorization ends; for what is current use in_force"`
+	InForce        *bool  `json:"in_force,omitempty" jsonschema:"FCC space and earth station authorizations only: true for those in force today, false for granted ones that have since ended (term over, replaced, surrendered and so on)"`
 	Docket         string `json:"docket,omitempty" jsonschema:"Filter by docket number, e.g. 22-271 (also accepts 'IB Docket No. 22-271', RM-11348, FAA-2024-2006)"`
 	SourceID       string `json:"source_id,omitempty" jsonschema:"Agency file number, exact match (e.g. SAT-LOA-20200526-00055, LLO-22-126)"`
 	SourceIDPrefix string `json:"source_id_prefix,omitempty" jsonschema:"File-number prefix: an application type (SES-LIC, SAT-LOA, SES-T/C, LLO), narrowed by year (SES-LIC-2024, VOL-23), a whole file number to include its revisions (VOL-23-129), or a UN document series (ST/SG/SER.E/12, A/AC.105)"`
@@ -228,16 +229,24 @@ type listEnvelope struct {
 	Pagination paginationData  `json:"pagination"`
 }
 
+// grantStatus says whether an FCC authorization is still in force and, if not,
+// how it ended. Label is the whole answer in words.
+type grantStatus struct {
+	Label     string  `json:"label"`
+	ValidFrom *string `json:"valid_from"`
+}
+
 type filingListItem struct {
-	ID            string  `json:"id"`
-	SourceAgency  string  `json:"source_agency"`
-	SourceID      string  `json:"source_id"`
-	FilingType    string  `json:"filing_type"`
-	Title         *string `json:"title"`
-	Status        string  `json:"status"`
-	FiledDate     *string `json:"filed_date"`
-	ApplicantName *string `json:"applicant_name"`
-	BIUDate       *string `json:"brought_into_use_date"`
+	ID            string       `json:"id"`
+	SourceAgency  string       `json:"source_agency"`
+	SourceID      string       `json:"source_id"`
+	FilingType    string       `json:"filing_type"`
+	Title         *string      `json:"title"`
+	Status        string       `json:"status"`
+	GrantStatus   *grantStatus `json:"grant_status"`
+	FiledDate     *string      `json:"filed_date"`
+	ApplicantName *string      `json:"applicant_name"`
+	BIUDate       *string      `json:"brought_into_use_date"`
 }
 
 type entitySummary struct {
@@ -384,6 +393,7 @@ type filingDetail struct {
 	Summary          *string             `json:"summary"`
 	SummaryLabel     *string             `json:"summary_label"`
 	Status           string              `json:"status"`
+	GrantStatus      *grantStatus        `json:"grant_status"`
 	FiledDate        *string             `json:"filed_date"`
 	EffectiveDate    *string             `json:"effective_date"`
 	ExpirationDate   *string             `json:"expiration_date"`
@@ -735,7 +745,7 @@ func registerTools(s *mcp.Server, client *APIClient) {
 
 	wrapAddTool(s, &mcp.Tool{
 		Name:        "search_filings",
-		Description: "Search space regulatory filings by keyword, agency, type, status, date range, agency file number (exact or prefix such as SES-LIC), FCC station call sign or applicant entity. Returns a paginated list of filings from FCC, ITU, UNOOSA, and other agencies.",
+		Description: "Search space regulatory filings by keyword, agency, type, status, whether an FCC authorization is in force, date range, agency file number (exact or prefix such as SES-LIC), FCC station call sign or applicant entity. Returns a paginated list of filings from FCC, ITU, UNOOSA, and other agencies.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, input searchFilingsInput) (*mcp.CallToolResult, any, error) {
 		params := map[string]string{
 			"q": input.Query, "agency": input.Agency, "type": input.Type,
@@ -743,6 +753,9 @@ func registerTools(s *mcp.Server, client *APIClient) {
 			"filed_after": input.FiledAfter, "filed_before": input.FiledBefore,
 			"source_id": input.SourceID, "source_id_prefix": input.SourceIDPrefix, "call_sign": input.CallSign, "entity_id": input.EntityID,
 			"administration": input.Administration, "brought_into_use_after": input.BIUAfter, "brought_into_use_before": input.BIUBefore,
+		}
+		if input.InForce != nil {
+			params["in_force"] = strconv.FormatBool(*input.InForce)
 		}
 		if input.CountOnly {
 			params["count_only"] = "true"
@@ -1449,12 +1462,16 @@ func formatFilingList(data json.RawMessage) string {
 		return b.String()
 	}
 
-	b.WriteString("| # | ID | Agency | Source ID | Type | Title | Filed | In use | Applicant |\n")
-	b.WriteString("|---|----|--------|-----------|------|-------|-------|--------|-----------|\n")
+	b.WriteString("| # | ID | Agency | Source ID | Type | Status | Title | Filed | In use | Applicant |\n")
+	b.WriteString("|---|----|--------|-----------|------|--------|-------|-------|--------|-----------|\n")
 	for i, f := range items {
+		status := f.Status
+		if f.GrantStatus != nil {
+			status = f.GrantStatus.Label
+		}
 		num := (p.Page-1)*p.PerPage + i + 1
-		fmt.Fprintf(&b, "| %d | %s | %s | %s | %s | %s | %s | %s | %s |\n",
-			num, f.ID, f.SourceAgency, mdCell(f.SourceID), f.FilingType, truncate(deref(f.Title), 60),
+		fmt.Fprintf(&b, "| %d | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+			num, f.ID, f.SourceAgency, mdCell(f.SourceID), f.FilingType, mdCell(status), truncate(deref(f.Title), 60),
 			deref(f.FiledDate), deref(f.BIUDate), deref(f.ApplicantName))
 	}
 	b.WriteString("\n_Source: Orbit Sentinel database. Only cite facts shown above._\n")
@@ -1475,6 +1492,13 @@ func formatFiling(data json.RawMessage) string {
 	}
 	fmt.Fprintf(&b, "# Filing: %s\n\n", title)
 	fmt.Fprintf(&b, "**Agency:** %s | **Type:** %s | **Status:** %s\n", f.SourceAgency, f.FilingType, f.Status)
+	if g := f.GrantStatus; g != nil {
+		fmt.Fprintf(&b, "**Authorization:** %s", g.Label)
+		if g.ValidFrom != nil {
+			fmt.Fprintf(&b, " | **Valid from:** %s", *g.ValidFrom)
+		}
+		b.WriteString("\n")
+	}
 	fmt.Fprintf(&b, "**Source ID:** %s | **Filed:** %s\n", f.SourceID, deref(f.FiledDate))
 
 	if f.EffectiveDate != nil || f.ExpirationDate != nil {
