@@ -368,6 +368,15 @@ type attachmentItem struct {
 	DownloadURL *string `json:"download_url"`
 }
 
+type fccDecisionItem struct {
+	RecordNumber     string  `json:"record_number"`
+	Date             *string `json:"date"`
+	Filename         *string `json:"filename"`
+	FCCURL           *string `json:"fcc_url"`
+	PageCount        *int    `json:"page_count"`
+	NamesOtherFiling *string `json:"names_other_filing"`
+}
+
 type eventItem struct {
 	EventType   string  `json:"event_type"`
 	EventDate   *string `json:"event_date"`
@@ -409,6 +418,7 @@ type filingDetail struct {
 	OrbitalParams    []orbitalItem       `json:"orbital_parameters"`
 	GroundStations   []groundStationItem `json:"ground_stations"`
 	Authorizations   []authorizationItem `json:"authorizations"`
+	FCCDecisions     []fccDecisionItem   `json:"fcc_decisions"`
 	Signals          []signalItem        `json:"signals"`
 }
 
@@ -786,7 +796,7 @@ func registerTools(s *mcp.Server, client *APIClient) {
 
 	wrapAddTool(s, &mcp.Tool{
 		Name:        "get_filing_detail",
-		Description: "Get full details of a specific regulatory filing, by UUID or agency file number: dates, parties, documents, related filings, and for FCC earth-station filings the spectrum and sites from the FCC's own record (the ICFS Schedule B, every year, each value with where it was read; the IBFS import to June 2025 only where ICFS has none) and the licence and grant documents with their frequencies and conditions. Summaries are labelled as written by software and not checked against the source.",
+		Description: "Get full details of a specific regulatory filing, by UUID or agency file number: dates, parties, documents, the decisions the FCC lists for it, related filings, and for FCC earth-station filings the spectrum and sites from the FCC's own record (the ICFS Schedule B, every year, each value with where it was read; the IBFS import to June 2025 only where ICFS has none) and the licence and grant documents with their frequencies and conditions. Summaries are labelled as written by software and not checked against the source.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, input getFilingInput) (*mcp.CallToolResult, any, error) {
 		data, err := client.GetFiling(ctx, input.ID)
 		if err != nil {
@@ -1560,6 +1570,7 @@ func formatFiling(data json.RawMessage) string {
 		b.WriteString("\n_Spectrum and sites are the FCC's own record of this filing: the ICFS Schedule B, each row with where it was read; the IBFS import (to June 2025) only where ICFS has none._\n")
 	}
 	writeAuthorizations(&b, f.Authorizations)
+	writeFCCDecisions(&b, f.FCCDecisions)
 
 	if len(f.Signals) > 0 {
 		b.WriteString("\n## Signals\n")
@@ -1638,6 +1649,36 @@ func formatFiling(data json.RawMessage) string {
 	b.WriteString("\n---\n_Source: Orbit Sentinel database. Verify claims against the source document URL above when available._\n")
 
 	return b.String()
+}
+
+// writeFCCDecisions lists the decisions the FCC lists for a filing, newest
+// first, each with the FCC's public link to the document.
+func writeFCCDecisions(b *strings.Builder, ds []fccDecisionItem) {
+	if len(ds) == 0 {
+		return
+	}
+	const maxShown = 20
+	b.WriteString("\n## FCC Decisions\n")
+	b.WriteString("| Date | Document | Pages | Document at the FCC | Note |\n")
+	b.WriteString("|------|----------|-------|---------------------|------|\n")
+	for i, d := range ds {
+		if i == maxShown {
+			fmt.Fprintf(b, "\n... and %d more decision documents\n", len(ds)-maxShown)
+			break
+		}
+		date, name, note := "not given by the FCC", "none listed (record "+d.RecordNumber+")", "-"
+		if d.Date != nil {
+			date = *d.Date
+		}
+		if d.Filename != nil {
+			name = *d.Filename
+		}
+		if d.NamesOtherFiling != nil {
+			note = "names " + *d.NamesOtherFiling + ", not this filing"
+		}
+		fmt.Fprintf(b, "| %s | %s | %s | %s | %s |\n", date, mdCell(name), derefInt(d.PageCount), mdCell(deref(d.FCCURL)), mdCell(note))
+	}
+	b.WriteString("\n_As listed by the FCC for this filing. The list shows that a decision document exists, not what it decided: read the document for that._\n")
 }
 
 func formatSemanticResults(data json.RawMessage) string {

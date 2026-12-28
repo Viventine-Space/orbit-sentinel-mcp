@@ -140,6 +140,38 @@ func TestEveryToolOutputIsCapped(t *testing.T) {
 	}
 }
 
+func TestFilingDetailListsFCCDecisions(t *testing.T) {
+	filing := map[string]any{"id": "f1", "source_agency": "FCC", "source_id": "SES-STA-1", "filing_type": "OTHER", "status": "GRANTED"}
+	detail := func() string {
+		return callText(t, newTestSession(t, jsonAPI(filing)), "get_filing_detail", map[string]any{"id": "f1"})
+	}
+	if text := detail(); strings.Contains(text, "FCC Decisions") {
+		t.Errorf("a filing without decisions has the section:\n%s", text)
+	}
+	ds := []map[string]any{
+		{"record_number": "PC1", "date": "2023-07-12", "filename": "Grant|1.pdf", "fcc_url": "https://fcc.example/d1", "attachment_id": "a1", "page_count": 2,
+			"names_other_filing": "SES-STA-2"},
+		{"record_number": "PC2"},
+	}
+	filing["fcc_decisions"] = ds
+	text := detail()
+	for _, want := range []string{
+		`| 2023-07-12 | Grant\|1.pdf | 2 | https://fcc.example/d1 | names SES-STA-2, not this filing |`,
+		"| not given by the FCC | none listed (record PC2) | - | - | - |",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in:\n%s", want, text)
+		}
+	}
+	for range 23 {
+		ds = append(ds, map[string]any{"record_number": "PC3"})
+	}
+	filing["fcc_decisions"] = ds
+	if text := detail(); !strings.Contains(text, "... and 5 more decision documents") {
+		t.Errorf("long list not cut:\n%s", text)
+	}
+}
+
 func TestFormatRowsSmallCountAndOtherShapes(t *testing.T) {
 	small := formatRows(json.RawMessage(`{"results":[{"a":1},{"a":2}],"total":2}`), nil)
 	if !strings.HasPrefix(small, "Total matches: 2. Showing 2 rows.\n") || strings.Contains(small, "omitted") ||
