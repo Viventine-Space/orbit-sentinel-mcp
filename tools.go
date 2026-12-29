@@ -28,7 +28,7 @@ type searchFilingsInput struct {
 	SourceID       string `json:"source_id,omitempty" jsonschema:"Agency file number, exact match (e.g. SAT-LOA-20200526-00055, LLO-22-126)"`
 	SourceIDPrefix string `json:"source_id_prefix,omitempty" jsonschema:"File-number prefix: an application type (SES-LIC, SAT-LOA, SES-T/C, LLO), narrowed by year (SES-LIC-2024, VOL-23), a whole file number to include its revisions (VOL-23-129), or a UN document series (ST/SG/SER.E/12, A/AC.105)"`
 	CallSign       string `json:"call_sign,omitempty" jsonschema:"FCC station call sign, e.g. E970199 or ANIK D (case-insensitive): every filing for that earth or space station. A call sign is a station, not a filing id; use this instead of get_filing_detail"`
-	EntityID       string `json:"entity_id,omitempty" jsonschema:"Applicant entity UUID (from search_entities): filings this entity filed"`
+	EntityID       string `json:"entity_id,omitempty" jsonschema:"Entity UUID (from search_entities): filings this entity filed, alone or jointly with others"`
 	Administration string `json:"administration,omitempty" jsonschema:"ITU only: notifying administration code, e.g. USA, CHN, F, G, D (case-insensitive)"`
 	BIUAfter       string `json:"brought_into_use_after,omitempty" jsonschema:"ITU only: networks brought into use on or after this date (YYYY-MM-DD). For ITU networks filed_after/filed_before filter the first notification's receipt date instead"`
 	BIUBefore      string `json:"brought_into_use_before,omitempty" jsonschema:"ITU only: networks brought into use on or before this date (YYYY-MM-DD)"`
@@ -246,7 +246,29 @@ type filingListItem struct {
 	GrantStatus   *grantStatus `json:"grant_status"`
 	FiledDate     *string      `json:"filed_date"`
 	ApplicantName *string      `json:"applicant_name"`
+	FilerCount    int          `json:"filer_count"` // joint filings only
 	BIUDate       *string      `json:"brought_into_use_date"`
+}
+
+// applicantCell is the applicant of a filing in a list; a joint filing shows
+// one of its filers and how many others there are.
+func (f filingListItem) applicantCell() string {
+	name := deref(f.ApplicantName)
+	switch {
+	case f.FilerCount == 2:
+		return name + " and 1 other"
+	case f.FilerCount > 2:
+		return fmt.Sprintf("%s and %d others", name, f.FilerCount-1)
+	}
+	return name
+}
+
+// filingFiler is one filer of a joint filing: the name as filed, the job title
+// listed after it, and the entity when one carries that name.
+type filingFiler struct {
+	Name     string  `json:"name"`
+	Title    *string `json:"title"`
+	EntityID *string `json:"entity_id"`
 }
 
 type entitySummary struct {
@@ -411,6 +433,7 @@ type filingDetail struct {
 	SourceURL        *string             `json:"source_url"`
 	ExtractionStatus string              `json:"extraction_status"`
 	Applicant        *entitySummary      `json:"applicant"`
+	Filers           []filingFiler       `json:"filers"` // joint filings only
 	Attachments      []attachmentItem    `json:"attachments"`
 	Events           []eventItem         `json:"events"`
 	RelatedFilings   []relatedFilingItem `json:"related_filings"`
@@ -796,7 +819,7 @@ func registerTools(s *mcp.Server, client *APIClient) {
 
 	wrapAddTool(s, &mcp.Tool{
 		Name:        "get_filing_detail",
-		Description: "Get full details of a specific regulatory filing, by UUID or agency file number: dates, parties, documents, the decisions the FCC lists for it, related filings, and for FCC earth-station filings the spectrum and sites from the FCC's own record (the ICFS Schedule B, every year, each value with where it was read; the IBFS import to June 2025 only where ICFS has none) and the licence and grant documents with their frequencies and conditions. Summaries are labelled as written by software and not checked against the source.",
+		Description: "Get full details of a specific regulatory filing, by UUID or agency file number: dates, parties (every filer of a joint filing), documents, the decisions the FCC lists for it, related filings, and for FCC earth-station filings the spectrum and sites from the FCC's own record (the ICFS Schedule B, every year, each value with where it was read; the IBFS import to June 2025 only where ICFS has none) and the licence and grant documents with their frequencies and conditions. Summaries are labelled as written by software and not checked against the source.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, input getFilingInput) (*mcp.CallToolResult, any, error) {
 		data, err := client.GetFiling(ctx, input.ID)
 		if err != nil {
@@ -851,7 +874,7 @@ func registerTools(s *mcp.Server, client *APIClient) {
 
 	wrapAddTool(s, &mcp.Tool{
 		Name:        "get_entity_profile",
-		Description: "Get a detailed entity profile including filing history by agency, related entities (co-filers), linked satellites, and cross-references.",
+		Description: "Get a detailed entity profile including filing history by agency (joint filings included), related entities (co-filers), linked satellites, and cross-references.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, input getEntityProfileInput) (*mcp.CallToolResult, any, error) {
 		params := map[string]string{}
 		if input.FiledAfter != "" {
@@ -880,7 +903,7 @@ func registerTools(s *mcp.Server, client *APIClient) {
 
 	wrapAddTool(s, &mcp.Tool{
 		Name:        "get_top_filers",
-		Description: "Get the top filing entities ranked by number of filings. Filter by agency and date range. Use for questions about who files the most, biggest players, or filing rankings.",
+		Description: "Get the top filing entities ranked by number of filings; a joint filing counts once for each entity that filed it. Filter by agency and date range. Use for questions about who files the most, biggest players, or filing rankings.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, input getTopFilersInput) (*mcp.CallToolResult, any, error) {
 		params := map[string]string{
 			"agency": input.Agency, "entity_type": input.EntityType,
@@ -1482,7 +1505,7 @@ func formatFilingList(data json.RawMessage) string {
 		num := (p.Page-1)*p.PerPage + i + 1
 		fmt.Fprintf(&b, "| %d | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
 			num, f.ID, f.SourceAgency, mdCell(f.SourceID), f.FilingType, mdCell(status), truncate(deref(f.Title), 60),
-			deref(f.FiledDate), deref(f.BIUDate), deref(f.ApplicantName))
+			deref(f.FiledDate), deref(f.BIUDate), mdCell(f.applicantCell()))
 	}
 	b.WriteString("\n_Source: Orbit Sentinel database. Only cite facts shown above._\n")
 	return b.String()
@@ -1520,7 +1543,9 @@ func formatFiling(data json.RawMessage) string {
 	if f.SourceURL != nil {
 		fmt.Fprintf(&b, "**Source:** %s\n", *f.SourceURL)
 	}
-	if f.Applicant != nil {
+	if len(f.Filers) > 0 {
+		writeFilers(&b, f.Filers)
+	} else if f.Applicant != nil {
 		fmt.Fprintf(&b, "\n## Applicant\n%s (%s, %s)\n",
 			f.Applicant.CanonicalName, deref(f.Applicant.EntityType), deref(f.Applicant.Country))
 	}
@@ -1649,6 +1674,22 @@ func formatFiling(data json.RawMessage) string {
 	b.WriteString("\n---\n_Source: Orbit Sentinel database. Verify claims against the source document URL above when available._\n")
 
 	return b.String()
+}
+
+// writeFilers lists who filed a joint filing, in the order filed.
+func writeFilers(b *strings.Builder, fs []filingFiler) {
+	const maxShown = 50
+	fmt.Fprintf(b, "\n## Filed Jointly By (%d)\n", len(fs))
+	b.WriteString("| Name as filed | Title | Entity ID |\n")
+	b.WriteString("|---------------|-------|-----------|\n")
+	for i, f := range fs {
+		if i == maxShown {
+			fmt.Fprintf(b, "\n... and %d more filers\n", len(fs)-maxShown)
+			break
+		}
+		fmt.Fprintf(b, "| %s | %s | %s |\n", mdCell(f.Name), mdCell(deref(f.Title)), deref(f.EntityID))
+	}
+	b.WriteString("\n_A filer without an entity ID is not matched to an entity in the database._\n")
 }
 
 // writeFCCDecisions lists the decisions the FCC lists for a filing, newest
