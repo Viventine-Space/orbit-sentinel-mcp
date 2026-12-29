@@ -9,7 +9,7 @@
   },
   {
     "name": "get_filing_detail",
-    "desc": "Get full details of a specific regulatory filing, by UUID or agency file number: dates, parties, documents, the decisions the FCC lists for it, related filings, and for FCC earth-station filings the spectrum and sites from the FCC's own record (the ICFS Schedule B, every year, each value with where it was read; the IBFS import to June 2025 only where ICFS has none) and the licence and grant documents with their frequencies and conditions. Summaries are labelled as written by software and not checked against the source."
+    "desc": "Get full details of a specific regulatory filing, by UUID or agency file number: dates, parties (every filer of a joint filing), documents, the decisions the FCC lists for it, related filings, and for FCC earth-station filings the spectrum and sites from the FCC's own record (the ICFS Schedule B, every year, each value with where it was read; the IBFS import to June 2025 only where ICFS has none) and the licence and grant documents with their frequencies and conditions. Summaries are labelled as written by software and not checked against the source."
   },
   {
     "name": "get_fcc_station",
@@ -25,7 +25,7 @@
   },
   {
     "name": "get_entity_profile",
-    "desc": "Get a detailed entity profile including filing history by agency, related entities (co-filers), linked satellites, and cross-references."
+    "desc": "Get a detailed entity profile including filing history by agency (joint filings included), related entities (co-filers), linked satellites, and cross-references."
   },
   {
     "name": "get_system_status",
@@ -33,7 +33,7 @@
   },
   {
     "name": "get_top_filers",
-    "desc": "Get the top filing entities ranked by number of filings. Filter by agency and date range. Use for questions about who files the most, biggest players, or filing rankings."
+    "desc": "Get the top filing entities ranked by number of filings; a joint filing counts once for each entity that filed it. Filter by agency and date range. Use for questions about who files the most, biggest players, or filing rankings."
   },
   {
     "name": "get_filing_distribution",

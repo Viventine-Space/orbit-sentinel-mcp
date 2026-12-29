@@ -172,6 +172,50 @@ func TestFilingDetailListsFCCDecisions(t *testing.T) {
 	}
 }
 
+// A joint filing lists every filer in its detail, and says in a list how many
+// there are besides the one shown.
+func TestJointFilers(t *testing.T) {
+	filing := map[string]any{"id": "f1", "source_agency": "FCC", "source_id": "ECFS-1", "filing_type": "COMMENT", "status": "UNKNOWN",
+		"applicant": map[string]any{"id": "e1", "canonical_name": "Acme Inc."}}
+	detail := func() string {
+		return callText(t, newTestSession(t, jsonAPI(filing)), "get_filing_detail", map[string]any{"id": "f1"})
+	}
+	if text := detail(); strings.Contains(text, "Filed Jointly") || !strings.Contains(text, "## Applicant\nAcme Inc.") {
+		t.Errorf("a filing with one filer:\n%s", text)
+	}
+	fs := []map[string]any{{"name": "Acme|Inc.", "entity_id": "e1"}, {"name": "Jane Doe", "title": "General Counsel"}}
+	filing["filers"] = fs
+	text := detail()
+	for _, want := range []string{"## Filed Jointly By (2)", `| Acme\|Inc. | - | e1 |`, "| Jane Doe | General Counsel | - |"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "## Applicant") {
+		t.Errorf("a joint filing also names one applicant:\n%s", text)
+	}
+	for range 53 {
+		fs = append(fs, map[string]any{"name": "Signatory"})
+	}
+	filing["filers"] = fs
+	if text := detail(); !strings.Contains(text, "... and 5 more filers") {
+		t.Errorf("long list not cut:\n%s", text)
+	}
+
+	row := func(n int) map[string]any {
+		return map[string]any{"id": "f1", "source_id": "ECFS-1", "applicant_name": "Acme", "filer_count": n}
+	}
+	text = callText(t, newTestSession(t, jsonAPI(map[string]any{
+		"data":       []any{row(0), row(2), row(9)},
+		"pagination": map[string]any{"page": 1, "per_page": 20, "total": 3, "total_pages": 1},
+	})), "search_filings", map[string]any{"q": "x"})
+	for _, want := range []string{"| Acme |", "| Acme and 1 other |", "| Acme and 8 others |"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in:\n%s", want, text)
+		}
+	}
+}
+
 func TestFormatRowsSmallCountAndOtherShapes(t *testing.T) {
 	small := formatRows(json.RawMessage(`{"results":[{"a":1},{"a":2}],"total":2}`), nil)
 	if !strings.HasPrefix(small, "Total matches: 2. Showing 2 rows.\n") || strings.Contains(small, "omitted") ||
